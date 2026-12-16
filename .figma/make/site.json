@@ -1,0 +1,10 @@
+{
+  "description": "Enhance focus with adaptive productivity sessions, AI-driven task guidance, and calming atmospheres designed to support flow and mindful work habits.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
