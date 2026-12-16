@@ -28,6 +28,7 @@ export interface CheckIn {
   difficulty?: keyof typeof DIFFICULTIES;
   motivation?: keyof typeof MOTIVATIONS;
   urgency?: keyof typeof URGENCIES;
+  context?: "together";
 }
 
 export interface SessionPlan {
@@ -50,7 +51,7 @@ export interface Recommendation extends Suggestion {
 
 export const DEFAULT_PROFILE: StudyProfile = { habit: "", challenge: "", preference: "" };
 export const DEFAULT_CHECK_IN: CheckIn = { task: "other", minutes: 30, energy: "steady", intention: "finish" };
-export const RECOMMENDATION_VERSION = "haven-v2.1";
+export const RECOMMENDATION_VERSION = "haven-v2.2";
 
 export function validMinutes(value: number, fallback = 25): number {
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.min(180, Math.round(value))) : fallback;
@@ -64,6 +65,8 @@ export function suggestMode(profile: StudyProfile, input?: CheckIn): Suggestion 
       return { mode: "timer", reason: `You have ${input.minutes} minutes and a specific piece to finish. A countdown gives that work a clear boundary.` };
     if (input.energy === "low" || input.motivation === "low" || input.intention === "start")
       return { mode: "chill", reason: input.energy === "low" || input.motivation === "low" ? "You marked your energy or motivation as low. An open-ended session gives you room to choose one manageable step." : "You want to get started gently. Chill lets you take a first step without a countdown." };
+    if (input.context === "together")
+      return { mode: "flow", reason: "You’re studying together. Flow gives your group a shared stopping point to decide on, with automatic check-ins turned off." };
     if (input.task === "deep" && input.intention === "explore")
       return { mode: "flow", reason: "You’re exploring a deeper task. A count-up leaves room to follow a thought without a hard stop." };
     if (input.task === "deep" && input.energy === "high" && input.minutes >= 30 && !profile.preference)
@@ -102,7 +105,7 @@ export function makePlan(mode: FocusMode, input: CheckIn, style: TransitionStyle
     minutes: mode === "timer" ? minutes - Math.ceil(rest / 60) : minutes,
     rest,
     intention: input.intention,
-    layout: mode === "flow" && input.task === "deep" ? "minimal" : mode === "chill" ? "gentle" : mode === "timer" && (input.urgency === "soon" || input.urgency === "today") ? "structured" : undefined,
+    layout: mode === "flow" && (input.task === "deep" || input.context === "together") ? "minimal" : mode === "chill" ? "gentle" : mode === "timer" && (input.urgency === "soon" || input.urgency === "today") ? "structured" : undefined,
   };
 }
 

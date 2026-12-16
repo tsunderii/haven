@@ -37,6 +37,7 @@ const feedbackFields = {
 function SessionEntry({ session, update }: { session: StudySession; update: Update }) {
   const [reflection, setReflection] = useState(session.reflection ?? "");
   const [feedback, setFeedback] = useState(session.feedback ?? {});
+  const [experimentHelpful, setExperimentHelpful] = useState(session.experimentHelpful);
   const [saved, setSaved] = useState(false);
   const date = dateFormat.format(session.startedAt);
   return (
@@ -51,6 +52,9 @@ function SessionEntry({ session, update }: { session: StudySession; update: Upda
       {session.recommendation && <p className="text-sm text-muted-foreground">
         Haven suggested {modes[session.recommendation.mode]}. {session.events.some(({ kind }) => kind === "recommendation_overridden") ? "You edited the suggested plan." : "You used the suggested plan."}
       </p>}
+      {session.checkpoint && <p className="break-words text-sm text-muted-foreground">
+        {session.checkpointReached ? "Stopping point reached" : "Stopping point"}: {session.checkpoint}
+      </p>}
       <details>
         <summary className="w-fit cursor-pointer rounded text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary">{session.reflection || session.feedback ? "Edit reflection" : "Add a reflection"}</summary>
         <form className="mt-3 grid gap-4" onSubmit={async (event) => {
@@ -60,6 +64,7 @@ function SessionEntry({ session, update }: { session: StudySession; update: Upda
             sessions: data.sessions.map((entry) => entry.id === session.id ? {
               ...entry, reflection: reflection.trim() || undefined,
               feedback: Object.values(feedback).some((value) => value !== undefined) ? feedback : undefined,
+              experimentHelpful,
             } : entry),
           }));
           setSaved(true);
@@ -88,6 +93,17 @@ function SessionEntry({ session, update }: { session: StudySession; update: Upda
               </label>;
             })}
           </fieldset>
+          {session.experimentTried && <label className="grid gap-1.5 text-sm">
+            <span>Did leaving a next step help?</span>
+            <select className={field} value={experimentHelpful === undefined ? "" : String(experimentHelpful)} onChange={(event) => {
+              setExperimentHelpful(event.target.value ? event.target.value === "true" : undefined);
+              setSaved(false);
+            }}>
+              <option value="">Skip</option>
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </label>}
           <div className="flex flex-wrap items-center gap-3">
             <button type="submit" className={button}>Save reflection</button>
             {saved && <span className="text-sm text-muted-foreground" role="status">Reflection saved.</span>}
@@ -148,7 +164,7 @@ export function HistoryView({ headingRef, data, update }: {
             }} />
             Enable research export
           </label>
-          <p className="text-sm text-muted-foreground">This download contains durations, study experiences, optional ratings, and counts. Names, written reflections, account identifiers, and dates are omitted. You choose whether to share it.</p>
+          <p className="text-sm text-muted-foreground">This download contains durations, study experiences, optional ratings, and counts. It omits names, dates, account identifiers, and anything you typed. You choose whether to share it.</p>
           {preferences.researchConsent && <button className={button} onClick={() => downloadJson("haven-research-export.json", researchExport(data))}>
             <Download className="size-4" aria-hidden="true" /> Download research export
           </button>}

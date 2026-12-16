@@ -4,6 +4,15 @@ import type { HavenData } from "./data";
 
 type Update = (data: HavenData) => HavenData;
 
+export function hasSavedSession(id: string): boolean {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return !!saved && readSnapshot(JSON.parse(saved)).sessions.some((session) => session.id === id);
+  } catch {
+    return false;
+  }
+}
+
 export function useHavenData() {
   const [initial] = useState(() => {
     try {

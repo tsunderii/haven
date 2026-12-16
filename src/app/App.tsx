@@ -14,13 +14,14 @@ import type {
   CheckIn, FocusMode, Recommendation, SessionPlan, StudyProfile, StudyCondition,
 } from "./study";
 import {
-  adjustClock, advanceClock, completedSession, elapsed, endClock, pauseClock,
-  recordEvent, remainingSeconds, resumeClock, skipBreak, startClock,
+  adjustClock, advanceClock, completedSession, elapsed, endClock, keepWorking, offerBreak, pauseClock,
+  recordEvent, remainingSeconds, resumeClock, skipBreak, startBreak, startClock,
 } from "./session";
-import type { SessionClock, SessionContext, SessionEvent, StudySession } from "./session";
-import { addSession } from "./data";
+import type { SessionClock, SessionContext, SessionEvent } from "./session";
+import { addSession, restartExperiment } from "./data";
+import { readSessionCheckpoint, writeSessionCheckpoint } from "./sessionCheckpoint";
 import type { Atmosphere, Preferences, ScheduledTask } from "./data";
-import { useHavenData } from "./useHavenData";
+import { hasSavedSession, useHavenData } from "./useHavenData";
 import { HistoryView } from "./HistoryView";
 import { CloudSettings } from "./CloudSettings";
 
@@ -97,14 +98,19 @@ export default function App() {
   } | null>(null);
   const transitionRef = useRef(transition);
   const transitionDialog = useRef<HTMLDialogElement>(null);
-  const [currentView, setCurrentView] = useState<ProductivityMode>("setup");
-  const [clock, setClock] = useState<SessionClock | null>(null);
+  const [recovered] = useState(readSessionCheckpoint);
+  const [clock, setClock] = useState<SessionClock | null>(() =>
+    recovered?.phase === "done" || data.sessions.some(({ id }) => id === recovered?.id) ? null : recovered);
+  const [currentView, setCurrentView] = useState<ProductivityMode>(clock?.plan.mode ?? "setup");
   const clockRef = useRef(clock);
   const [now, setNow] = useState(Date.now);
-  const [idleMinutes, setIdleMinutes] = useState(25);
-  const [idleRest, setIdleRest] = useState<number | null>(null);
+  const [idleMinutes, setIdleMinutes] = useState(recovered?.plan.mode === "timer" ? recovered.plan.minutes : 25);
+  const [idleRest, setIdleRest] = useState<number | null>(recovered?.plan.mode === "timer" ? recovered.plan.rest : null);
   const [notice, setNotice] = useState("");
-  const [restartSession, setRestartSession] = useState<StudySession | null>(null);
+  const [checkpointWarning, setCheckpointWarning] = useState(false);
+  const [checkpoint, setCheckpoint] = useState("");
+  const [experiment, setExperiment] = useState<SessionContext["experiment"]>();
+  const recoveredCompletion = useRef(recovered?.phase === "done" ? recovered : null);
   const [taskName, setTaskName] = useState("");
   const [checkIn, setCheckIn] = useState<CheckIn>(DEFAULT_CHECK_IN);
   const [setupStep, setSetupStep] = useState<"check-in" | "review" | "manual">(condition === "manual" ? "manual" : "check-in");
@@ -118,29 +124,44 @@ export default function App() {
   const active = clock?.plan.mode === currentView ? clock : null;
   const activePlan = active?.plan;
   const isRunning = !!active && active.runningSince !== null;
-  const isBreak = active?.phase === "break" || active?.phase === "break-ready";
   const workDuration = activePlan?.minutes ?? idleMinutes;
-  const breakDuration = active ? Math.ceil(active.breakTargetMs / 1_000) : 0;
   const timeRemaining = active ? remainingSeconds(active, now) : idleMinutes * 60;
   const elapsedSeconds = active ? Math.floor(elapsed(active, now).focusMs / 1_000) : 0;
   const transitionCountdown = transition ? Math.ceil(Math.max(0, transition.endsAt - now) / 1_000) : 0;
-  const showNudge = !!active && remindersEnabled && interruptions !== "low"
+  const nextExperiment = condition === "adaptive" && checkIn.context !== "together" ? restartExperiment(data) : undefined;
+  const showNudge = active?.phase === "focus" && active.studyContext !== "together" && remindersEnabled && interruptions !== "low"
     && active.events.some(({ kind }) => kind === "nudge_offered") && !active.events.some(({ kind }) => kind === "nudge_dismissed");
   const lastResetEvent = active?.events.slice().reverse().find(({ kind }) => kind === "reset_suggestion_requested" || kind === "reset_suggestion_dismissed");
   const showResetSuggestion = lastResetEvent?.kind === "reset_suggestion_requested";
 
   function saveClock(next: SessionClock | null) {
-    const breakCompleted = next?.events.some(({ kind }) => kind === "break_completed");
-    const offerRestart = next?.phase === "done" && next.condition === "adaptive" && breakCompleted && remindersEnabled && interruptions !== "low";
-    const finished = next && completedSession(offerRestart ? recordEvent(next, "restart_offered", Date.now()) : next);
+    setCheckpointWarning(!writeSessionCheckpoint(next));
+    const finished = next && completedSession(next);
     if (finished) {
-      void update((saved) => addSession(saved, finished));
+      void update((saved) => addSession(saved, finished)).then(() => {
+        const stored = readSessionCheckpoint();
+        if (stored?.id === finished.id && stored.phase === "done" && hasSavedSession(finished.id)) writeSessionCheckpoint(null);
+      });
       setNotice(finished.outcome === "reset" ? "Session reset. Time so far was saved." : "Session saved to History.");
-      setRestartSession(offerRestart ? finished : null);
     }
     clockRef.current = finished ? null : next;
     setClock(clockRef.current);
   }
+
+  useEffect(() => {
+    const stored = recoveredCompletion.current;
+    if (!stored) return;
+    recoveredCompletion.current = null;
+    saveClock(stored);
+  }, [update]);
+
+  useEffect(() => {
+    if (clock && data.sessions.some(({ id }) => id === clock.id)) {
+      writeSessionCheckpoint(null);
+      clockRef.current = null;
+      setClock(null);
+    }
+  }, [clock, data.sessions]);
 
   function changeClock(change: (current: SessionClock, timestamp: number) => SessionClock) {
     const current = clockRef.current;
@@ -164,6 +185,8 @@ export default function App() {
     navigate("setup");
     setScheduledTask(item ?? null);
     setTaskName(item?.text ?? "");
+    setCheckpoint("");
+    setExperiment(undefined);
     const input = { ...DEFAULT_CHECK_IN, minutes: item?.duration ?? DEFAULT_CHECK_IN.minutes };
     setCheckIn(input);
     setSetupStep(nextCondition === "manual" ? "manual" : "check-in");
@@ -190,7 +213,6 @@ export default function App() {
     const previous = clockRef.current;
     if (previous) saveClock(endClock(previous, timestamp, "ended"));
     setNotice("");
-    setRestartSession(null);
     setNow(timestamp);
     saveClock(startClock({ ...context, id: crypto.randomUUID() }, timestamp, events));
     requestedHeadingFocus.current = true;
@@ -215,6 +237,7 @@ export default function App() {
       plan: nextPlan, condition,
       taskId: scheduledTask?.id, taskName: taskName.trim() || undefined,
       checkIn: recommendation ? checkIn : undefined, recommendation,
+      checkpoint: checkpoint.trim() || undefined, studyContext: checkIn.context, experiment,
     }, events);
   }
 
@@ -246,7 +269,8 @@ export default function App() {
       const current = clockRef.current;
       if (current?.runningSince != null) {
         let next = advanceClock(current, timestamp);
-        const allowNudge = next.condition === "adaptive" && remindersEnabled && interruptions !== "low" && next.plan.layout !== "minimal";
+        const allowNudge = next.condition === "adaptive" && next.studyContext !== "together"
+          && remindersEnabled && interruptions !== "low" && next.plan.layout !== "minimal";
         if (next.phase === "focus" && next.plan.mode !== "timer" && allowNudge
           && elapsed(next, timestamp).focusMs >= next.focusTargetMs && !next.events.some(({ kind }) => kind === "nudge_offered")) {
           next = recordEvent(next, "nudge_offered", timestamp);
@@ -256,6 +280,7 @@ export default function App() {
       const offered = transitionRef.current;
       if (offered && timestamp >= offered.endsAt) endTransition("finished");
     };
+    tick();
     const interval = window.setInterval(tick, 250);
     document.addEventListener("visibilitychange", tick);
     return () => {
@@ -263,6 +288,22 @@ export default function App() {
       document.removeEventListener("visibilitychange", tick);
     };
   }, [clock?.runningSince, transition, remindersEnabled, interruptions, update]);
+
+  useEffect(() => {
+    if (!clock) {
+      document.title = "Haven · A space to focus";
+      return;
+    }
+    const mode = MODE_DETAILS[clock.plan.mode].label;
+    if (clock.phase === "break-ready") document.title = "Break options · Haven";
+    else if (clock.phase === "return") document.title = "Ready to resume · Haven";
+    else {
+      const countsDown = clock.phase === "break" || clock.plan.mode === "timer";
+      const seconds = countsDown ? remainingSeconds(clock, now) : Math.floor(elapsed(clock, now).focusMs / 1_000);
+      const prefix = clock.runningSince === null ? "Paused · " : "";
+      document.title = `${prefix}${formatTime(seconds)} · ${clock.phase === "break" ? "Break" : mode} · Haven`;
+    }
+  }, [clock, now]);
 
   useEffect(() => {
     if (isDark) {
@@ -328,7 +369,8 @@ export default function App() {
     }));
     const savedIndex = saved.tasks.findIndex(({ id }) => id === taskId);
     const next = saved.tasks.slice(savedIndex + 1).find((item) => !item.completed);
-    if (savedIndex >= 0 && !task.completed && next && transitionStyle && transitionStyle !== "none" && !transitionRef.current) {
+    if (savedIndex >= 0 && !task.completed && next && transitionStyle && transitionStyle !== "none"
+      && !transitionRef.current && clockRef.current?.studyContext !== "together") {
       const seconds = getTransitionDuration(task.duration);
       const timestamp = Date.now();
       const offer = { id: crypto.randomUUID(), completed: task.text, next: next.text, seconds, endsAt: timestamp + seconds * 1_000, condition };
@@ -369,20 +411,99 @@ export default function App() {
   };
 
   const reminderPreview = modeNudge("flow", reminderTone);
-  const finishButtons = active && (
-    <>
-      <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, current.plan.mode === "timer" && current.phase === "focus" ? "ended" : "completed"))}>
-        <Square className="size-4" aria-hidden="true" /> Finish session
-      </button>
-      {!isBreak && !showResetSuggestion && <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => recordEvent(pauseClock(current, timestamp), "reset_suggestion_requested", timestamp))}>
-        <Leaf className="size-4" aria-hidden="true" /> I need a reset
-      </button>}
-    </>
+  function finishSession(reached = false) {
+    changeClock((clock, time) => {
+      const current = advanceClock(clock, time);
+      const finishedFocus = current.events.some(({ kind }) => kind === "focus_target_reached");
+      const outcome = current.plan.mode === "timer" && !finishedFocus && !reached ? "ended" : "completed";
+      return endClock(current, time, outcome, reached);
+    });
+  }
+
+  const endingButtons = active && <>
+    {active.checkpoint && <button className={secondaryButton} onClick={() => finishSession(true)}>Reached my stopping point</button>}
+    <button className={secondaryButton} onClick={() => finishSession()}>
+      <Square className="size-4" aria-hidden="true" /> Finish session
+    </button>
+  </>;
+  const finishButtons = active && <>
+    <button className={secondaryButton} onClick={() => changeClock(offerBreak)}>Take a break</button>
+    {endingButtons}
+    {!showResetSuggestion && <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => recordEvent(pauseClock(current, timestamp), "reset_suggestion_requested", timestamp))}>
+      <Leaf className="size-4" aria-hidden="true" /> I need a reset
+    </button>}
+  </>;
+  const nextStep = active?.phase === "focus" && active.events.some(({ kind }) => kind === "focus_resumed_after_break") && active.breakNote?.trim();
+  const sessionGoal = active && (active.checkpoint || active.studyContext === "together" || nextStep) && (
+    <div className="mt-3 space-y-1 text-sm text-muted-foreground">
+      {active.checkpoint && <p className="break-words">Stopping point: {active.checkpoint}</p>}
+      {nextStep && <p className="break-words">Your next step: {nextStep}</p>}
+      {active.studyContext === "together" && <p>Studying together · Automatic check-ins are off</p>}
+    </div>
   );
-  const supportPanel = active && (showNudge || showResetSuggestion) && (
+  const supportPanel = active?.phase === "focus" && (showNudge || showResetSuggestion) && (
     <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4">
       <p className="text-sm" role="status">{showResetSuggestion ? "Let your attention settle. Pick one small step to return to when you’re ready." : modeNudge(active.plan.mode, reminderTone)}</p>
       <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => recordEvent(current, showResetSuggestion ? "reset_suggestion_dismissed" : "nudge_dismissed", timestamp))}>Dismiss</button>
+    </section>
+  );
+  const focusSetupFields = (
+    <>
+      <Field label="Stopping point (optional)">
+        <input className={fieldClass} maxLength={160} placeholder="e.g. Finish the outline" value={checkpoint} onChange={(event) => setCheckpoint(event.target.value)} />
+      </Field>
+      <label className="flex min-h-11 items-center gap-3 text-sm">
+        <input type="checkbox" className={`size-5 accent-primary ${focusRing}`} checked={checkIn.context === "together"} onChange={(event) => {
+          const together = event.target.checked;
+          setCheckIn({ ...checkIn, context: together ? "together" : undefined });
+          if (together) setExperiment(undefined);
+        }} />
+        Studying together
+      </label>
+    </>
+  );
+  const breakPanel = active && active.phase !== "focus" && (
+    <section aria-label="Break controls" className="mx-auto max-w-xl space-y-4 rounded-2xl border border-border bg-card p-4 text-left sm:p-5">
+      {active.phase === "break-ready" && <>
+        <div role="status">
+          <h3 className="font-serif text-xl">{active.focusMs >= active.focusTargetMs && active.plan.mode === "timer" ? "Focus block complete" : "Ready for a break?"}</h3>
+          {active.plan.mode === "timer" && active.focusMs >= active.focusTargetMs && <p className="mt-1 text-sm text-muted-foreground">Keep going adds five minutes to this session.</p>}
+        </div>
+        <Field label="Next step after the break (optional)">
+          <input className={fieldClass} maxLength={180} placeholder="e.g. Draft the first paragraph" value={active.breakNote ?? ""} onChange={(event) => {
+            const breakNote = event.target.value;
+            changeClock((current) => ({ ...current, breakNote }));
+          }} />
+        </Field>
+        {active.experiment && <p className="text-sm text-muted-foreground">Try leaving one small next step before you rest.</p>}
+        <div className="flex flex-wrap gap-2">
+          <button className={primaryButton} onClick={() => changeClock(keepWorking)}>Keep going</button>
+          <button className={secondaryButton} onClick={() => changeClock(startBreak)}>Take a break</button>
+          {endingButtons}
+        </div>
+      </>}
+      {active.phase === "break" && <>
+        <h3 className="font-serif text-xl">Take a breath</h3>
+        <p className="font-mono text-3xl" role="timer">{formatTime(remainingSeconds(active, now))}</p>
+        <div className="flex flex-wrap gap-2">
+          <button className={primaryButton} onClick={isRunning ? pauseSession : () => changeClock(resumeClock)}>{isRunning ? "Pause break" : "Resume break"}</button>
+          <button className={secondaryButton} onClick={() => changeClock(skipBreak)}>End break</button>
+          {active.plan.mode === "timer" && <>
+            <button className={secondaryButton} onClick={() => adjustTime(-1)}>−1 min rest</button>
+            <button className={secondaryButton} onClick={() => adjustTime(1)}>+1 min rest</button>
+          </>}
+          {endingButtons}
+        </div>
+      </>}
+      {active.phase === "return" && <>
+        <h3 className="font-serif text-xl">Ready to return?</h3>
+        {active.breakNote?.trim() && <p className="break-words text-sm">Your next step: {active.breakNote.trim()}</p>}
+        {active.plan.mode === "timer" && active.focusMs >= active.focusTargetMs && <p className="text-sm text-muted-foreground">Resuming gives you five more minutes to focus.</p>}
+        <div className="flex flex-wrap gap-2">
+          <button className={primaryButton} onClick={() => changeClock(keepWorking)}>Resume this task</button>
+          {endingButtons}
+        </div>
+      </>}
     </section>
   );
 
@@ -489,31 +610,12 @@ export default function App() {
               ))}
             </motion.div>
 
+            {checkpointWarning && <p className="mb-4 rounded-xl border border-border bg-card p-3 text-sm" role="alert">This browser could not save the active timer for a refresh.</p>}
             {storageMessage && <p className="mb-4 rounded-xl border border-border bg-card p-3 text-sm" role="alert">{storageMessage}</p>}
             {notice && <p className="mb-4 text-sm text-muted-foreground" role="status">{notice}</p>}
             {clock && !active && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3">
               <p className="text-sm">{MODE_DETAILS[clock.plan.mode].label} session paused{clock.taskName ? ` · ${clock.taskName}` : ""}</p>
               <button className={secondaryButton} onClick={() => navigate(clock.plan.mode)}>Return to session</button>
-            </div>}
-            {restartSession && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3">
-              <p className="text-sm">Ready to begin again? Choose one small step for your next session.</p>
-              <button className={secondaryButton} onClick={() => {
-                const time = Date.now();
-                void update((saved) => ({
-                  ...saved, sessions: saved.sessions.map((session) => session.id === restartSession.id
-                    ? { ...session, events: [...session.events, { at: time, kind: "restart_accepted" }] } : session),
-                }));
-                setRestartSession(null);
-                openCheckIn(todoItems.find((task) => task.id === restartSession.taskId));
-              }}>Plan next session</button>
-              <button className={secondaryButton} onClick={() => {
-                const time = Date.now();
-                void update((saved) => ({
-                  ...saved, sessions: saved.sessions.map((session) => session.id === restartSession.id
-                    ? { ...session, events: [...session.events, { at: time, kind: "restart_dismissed" }] } : session),
-                }));
-                setRestartSession(null);
-              }}>Dismiss</button>
             </div>}
             <>
               {currentView === "setup" && (
@@ -528,9 +630,20 @@ export default function App() {
                   </div>
                   {setupStep === "check-in" ? (
                     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); openPlan("review"); }}>
+                      {nextExperiment && <div className="space-y-2 rounded-xl border border-border p-3">
+                        <p className="text-sm">You rated restarting as difficult last time. Try leaving yourself one small next step before a break.</p>
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" className={secondaryButton} onClick={() => setExperiment(experiment ? undefined : nextExperiment)}>{experiment ? "Remove from this session" : "Try it this session"}</button>
+                          <button type="button" className={secondaryButton} onClick={() => {
+                            setPreference("dismissedExperimentSessionId", nextExperiment.sourceSessionId);
+                            setExperiment(undefined);
+                          }}>Dismiss suggestion</button>
+                        </div>
+                      </div>}
                       <Field label="Task name (optional)">
                         <input className={fieldClass} maxLength={120} placeholder="e.g. Draft my history essay" value={taskName} onChange={(event) => setTaskName(event.target.value)} />
                       </Field>
+                      {focusSetupFields}
                       <div className="grid gap-4 sm:grid-cols-2">
                         <ChoiceField label="Task type" options={TASK_TYPES} value={checkIn.task} onChange={(task) => { if (task) setCheckIn({ ...checkIn, task }); }} />
                         <Field label="Time available (minutes)">
@@ -563,6 +676,10 @@ export default function App() {
                       {setupStep === "manual" && <Field label="Task name (optional)">
                         <input className={fieldClass} maxLength={120} value={taskName} onChange={(event) => setTaskName(event.target.value)} />
                       </Field>}
+                      {setupStep === "manual" && focusSetupFields}
+                      {setupStep === "review" && checkpoint.trim() && <p className="break-words text-sm">Stopping point: {checkpoint.trim()}</p>}
+                      {setupStep === "review" && checkIn.context === "together" && <p className="text-sm text-muted-foreground">Studying together · Automatic check-ins are off</p>}
+                      {experiment && <p className="text-sm text-muted-foreground">Experiment for this session: leave one next step before a break.</p>}
                       <ChoiceField label="Focus mode" options={{ timer: "Timer (Pomodoro)", flow: "Flow", chill: "Chill" }} value={plan.mode} onChange={(mode) => {
                         if (mode) setPlan(setupStep === "review" ? makePlan(mode, checkIn, transitionStyle, customTransitionTime) : { ...plan, mode, rest: 0 });
                       }} />
@@ -576,7 +693,7 @@ export default function App() {
                         </Field>}
                       </div>
                       <p className="text-sm text-muted-foreground">
-                        {plan.mode === "timer" ? (plan.rest > 0 ? `${plan.minutes} min focus, then up to ${formatTime(plan.rest)} of rest if you choose. Set the break to 0 to leave it out.` : "No break queued. You can still pause whenever you like.") : "This is a guide, not a limit. The session won’t stop when you reach it."}
+                        {plan.mode === "timer" ? (plan.rest > 0 ? `${plan.minutes} min focus, then up to ${formatTime(plan.rest)} of rest if you choose. Set the break to 0 to decide later.` : "You can decide whether to take a short break when the block ends.") : "This is a guide, not a limit. The session won’t stop when you reach it."}
                         {setupStep === "review" && plan.minutes * 60 + plan.rest > checkIn.minutes * 60 && ` Your edited plan is longer than the ${checkIn.minutes} minutes you set aside.`}
                       </p>
                       <div className="flex flex-wrap gap-2">
@@ -849,16 +966,18 @@ export default function App() {
                     <div className="text-center mb-10">
                       <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-accent/50 mb-6">
                         <Clock className="w-4 h-4 text-primary" />
-                        <span className="text-sm font-medium">{isBreak ? "Break Time" : "Focus Time"}</span>
+                        <span className="text-sm font-medium">Focus Time</span>
                       </div>
                       <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif mb-2 ${focusRing}`}>
-                        {isBreak ? "Take a breath" : active?.taskName ?? "Timer Mode"}
+                        {active?.taskName ?? "Timer Mode"}
                       </h2>
                       <p className="text-muted-foreground">
-                        {isBreak ? "Rest if you’d like, or skip back to focus." : activePlan?.layout === "structured" ? "Choose the next piece you want to finish before the deadline." : activePlan?.intention ? `Intention: ${INTENTIONS[activePlan.intention]}` : "A clear window for whatever you’re working on."}
+                        {activePlan?.layout === "structured" ? "Choose the next piece you want to finish before the deadline." : activePlan?.intention ? `Intention: ${INTENTIONS[activePlan.intention]}` : "A clear window for whatever you’re working on."}
                       </p>
+                      {sessionGoal}
                     </div>
 
+                    {breakPanel || <>
                     <div className="flex items-center justify-center gap-2 mb-10 sm:gap-6">
                       <div className="flex flex-col gap-2">
                         {[-5, -1].map((delta) => (
@@ -884,8 +1003,8 @@ export default function App() {
                             fill="none"
                             stroke="currentColor"
                             strokeWidth="8"
-                            className={isBreak ? "text-accent" : "text-primary"}
-                            strokeDasharray={`${Math.min(timeRemaining / (isBreak ? Math.max(1, breakDuration) : Math.max(1, active ? active.focusTargetMs / 1_000 : workDuration * 60)), 1) * (2 * Math.PI * 120)} ${2 * Math.PI * 120}`}
+                            className="text-primary"
+                            strokeDasharray={`${Math.min(timeRemaining / Math.max(1, active ? active.focusTargetMs / 1_000 : workDuration * 60), 1) * (2 * Math.PI * 120)} ${2 * Math.PI * 120}`}
                             strokeLinecap="round"
                             style={{ transition: "stroke-dasharray 0.5s ease" }}
                           />
@@ -893,7 +1012,7 @@ export default function App() {
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
                           <div className="text-2xl font-light font-mono tracking-tight sm:text-6xl" role="timer">{formatTime(timeRemaining)}</div>
                           <div className="px-2 text-center text-sm text-muted-foreground">
-                            {isBreak ? `of ${formatTime(breakDuration)} rest` : `of ${formatTime(active ? Math.ceil(active.focusTargetMs / 1_000) : workDuration * 60)} focus`}
+                            of {formatTime(active ? Math.ceil(active.focusTargetMs / 1_000) : workDuration * 60)} focus
                           </div>
                         </div>
                       </div>
@@ -920,7 +1039,7 @@ export default function App() {
                           className="px-8 py-4 rounded-2xl bg-primary text-primary-foreground font-medium shadow-lg hover:shadow-xl transition-all flex items-center gap-2"
                         >
                           <Play className="w-5 h-5" />
-                          <span>{isBreak ? "Start break" : "Start"}</span>
+                          <span>{active ? "Resume" : "Start"}</span>
                         </button>
                       ) : (
                         <button
@@ -934,9 +1053,9 @@ export default function App() {
                       <button onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, "reset"))} aria-label="Reset timer" className={secondaryButton} disabled={!active}>
                         <RotateCcw className="w-5 h-5" />
                       </button>
-                      {isBreak && <button className={secondaryButton} onClick={() => changeClock(skipBreak)}>Skip break</button>}
                       {finishButtons}
                     </div>
+                    </>}
                   </div>
                   {supportPanel}
                 </motion.div>
@@ -959,8 +1078,10 @@ export default function App() {
                       </div>
                       <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif mb-2 ${focusRing}`}>{active?.taskName ?? "Flow Mode"}</h2>
                       <p className="text-muted-foreground">{activePlan?.mode === "flow" ? `${activePlan.minutes} minutes in mind. Stop when it feels right.` : "Work at your own pace and stop at a natural pause."}</p>
+                      {sessionGoal}
                     </div>
 
+                    {breakPanel || <>
                     <div className="text-center mb-12">
                       <div className="text-5xl sm:text-7xl font-light mb-4 font-mono tracking-tight" role="timer">{formatTime(elapsedSeconds)}</div>
                       <div className="text-sm text-muted-foreground">Time in flow</div>
@@ -989,6 +1110,7 @@ export default function App() {
                       </button>
                       {finishButtons}
                     </div>
+                    </>}
                   </div>
                   {supportPanel}
                 </motion.div>
@@ -1001,6 +1123,8 @@ export default function App() {
                     <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif ${focusRing}`}>{active?.taskName ?? "Ease into it"}</h2>
                     <p className="text-sm text-muted-foreground">{activePlan?.mode === "chill" ? `${activePlan.minutes} minutes in mind, with no countdown or hard stop.` : "A quiet place to begin. Go at a pace that feels right."}</p>
                   </div>
+                  {sessionGoal}
+                  {breakPanel || <>
                   <details className="rounded-2xl bg-secondary/40 p-3">
                     <summary className={`cursor-pointer rounded-xl py-3 text-sm ${focusRing}`}>Show elapsed time</summary>
                     <p className="py-2 font-mono text-3xl" role="timer">{formatTime(elapsedSeconds)}</p>
@@ -1010,6 +1134,7 @@ export default function App() {
                     <button className={secondaryButton} disabled={!active} onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, "reset"))}>Reset</button>
                     {finishButtons}
                   </div>
+                  </>}
                   {activePlan?.layout === "gentle" && <p className="text-sm text-muted-foreground">Pick one small step you can do at your own pace.</p>}
                   {supportPanel}
                 </section>

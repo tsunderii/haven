@@ -23,6 +23,7 @@ export interface Preferences {
   atmosphere: Atmosphere;
   condition: StudyCondition;
   researchConsent: boolean;
+  dismissedExperimentSessionId?: string;
 }
 
 export interface TransitionRecord {
@@ -85,11 +86,22 @@ export function studyTotals(sessions: StudySession[]) {
   }, { focusSeconds: 0, breakSeconds: 0, modes: { timer: 0, flow: 0, chill: 0 } });
 }
 
+export function restartExperiment(data: HavenData): StudySession["experiment"] {
+  const reflection = [...data.sessions].sort((a, b) => b.endedAt - a.endedAt)
+    .find((session) => session.feedback?.restart != null);
+  if (!reflection || (reflection.feedback?.restart ?? 5) > 2
+    || data.preferences.dismissedExperimentSessionId === reflection.id
+    || data.sessions.some((session) => session.experimentTried && session.experiment?.sourceSessionId === reflection.id)) {
+    return undefined;
+  }
+  return { kind: "leave-next-step", sourceSessionId: reflection.id };
+}
+
 export function researchExport(data: HavenData) {
   if (!data.preferences.researchConsent) throw new Error("Research export requires opt-in.");
   const sessions = [...data.sessions].sort((left, right) => left.startedAt - right.startedAt);
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     sessions: sessions.map((session, index) => ({
       session: index + 1,
       condition: session.condition,
@@ -102,6 +114,13 @@ export function researchExport(data: HavenData) {
       focusSeconds: session.focusSeconds,
       breakSeconds: session.breakSeconds,
       outcome: session.outcome,
+      context: session.studyContext === "together" ? "together" : null,
+      checkpointReached: session.checkpoint ? !!session.checkpointReached : null,
+      experiment: session.experiment?.kind === "leave-next-step" ? "leave-next-step" : null,
+      experimentTried: session.experiment ? !!session.experimentTried : null,
+      experimentHelpful: session.experimentHelpful ?? null,
+      restartDelaySeconds: session.events.flatMap(({ kind, seconds }) =>
+        kind === "focus_resumed_after_break" && typeof seconds === "number" ? [seconds] : []),
       feedback: session.feedback ? {
         control: session.feedback.control,
         interruptions: session.feedback.interruptions,

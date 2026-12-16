@@ -88,11 +88,89 @@ test("Timer captures adjusted focus and only the rest you take", async ({ page }
   await page.getByRole("button", { name: "Start Timer" }).click();
   await page.clock.fastForward(15_000);
   await page.getByRole("button", { name: "Subtract 1 minutes" }).click();
-  await page.getByRole("button", { name: "Start break" }).click();
+  await page.getByRole("button", { name: "Take a break" }).click();
   await page.clock.fastForward(7_000);
-  await page.getByRole("button", { name: "Skip break" }).click();
+  await page.getByRole("button", { name: "End break" }).click();
+  await page.getByRole("button", { name: "Finish session" }).click();
   await page.getByRole("button", { name: "History", exact: true }).click();
   await expect(page.getByText("15s focus · 7s rest")).toBeVisible();
+});
+
+test("continuing, restoring and resuming preserve a single session and its stopping point", async ({ page }) => {
+  await page.clock.install();
+  await skipOnboarding(page);
+  await page.getByRole("button", { name: "Skip to manual setup" }).click();
+  await page.getByLabel("Task name (optional)").fill("Essay");
+  await page.getByLabel("Stopping point (optional)").fill("Finish the outline");
+  await page.getByLabel("Focus block (minutes)").fill("1");
+  await page.getByRole("button", { name: "Start Timer" }).click();
+  await expect(page).toHaveTitle(/\d+:\d+ · Timer · Haven/);
+  await page.clock.fastForward(60_000);
+  await expect(page.getByRole("heading", { name: "Focus block complete" })).toBeVisible();
+  await page.getByRole("button", { name: "Keep going" }).click();
+  await page.clock.fastForward(5_000);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Essay" })).toBeVisible();
+  await expect(page.getByText("Stopping point: Finish the outline")).toBeVisible();
+  await expect(page.getByRole("timer")).toHaveText(/^04:5[0-5]$/);
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByLabel("Next step after the break (optional)").fill("Draft the opening");
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.clock.fastForward(10_000);
+  await page.reload();
+  await expect(page).toHaveTitle(/02:\d+ · Break · Haven/);
+  await page.getByRole("button", { name: "End break" }).click();
+  await expect(page.getByText("Your next step: Draft the opening")).toBeVisible();
+  await page.clock.fastForward(4_000);
+  await page.getByRole("button", { name: "Resume this task" }).click();
+  await expect(page.getByText("Your next step: Draft the opening")).toBeVisible();
+  await page.getByRole("button", { name: "Reached my stopping point" }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Essay" })).toHaveCount(1);
+  await expect(page.getByText("Stopping point reached: Finish the outline")).toBeVisible();
+  await page.getByLabel("Enable research export").check();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Download research export" }).click(),
+  ]);
+  const raw = await readFile((await download.path())!, "utf8");
+  expect(raw).not.toContain("Draft the opening");
+  expect(raw).not.toContain("Finish the outline");
+  expect(JSON.parse(raw).sessions[0]).toMatchObject({ checkpointReached: true, restartDelaySeconds: [4], counts: { focus_extended: 1 } });
+});
+
+test("studying together keeps automatic prompts quiet and reflection suggests an optional experiment", async ({ page }) => {
+  await page.clock.install();
+  await skipOnboarding(page);
+  await page.getByLabel("Studying together").check();
+  await page.getByRole("button", { name: "See my suggestion" }).click();
+  await expect(page.getByRole("heading", { name: "Try Flow Mode" })).toBeVisible();
+  await page.getByRole("button", { name: "Start Flow" }).click();
+  await page.clock.fastForward(31 * 60_000);
+  await expect(page.getByText("Studying together · Automatic check-ins are off")).toBeVisible();
+  await expect(page.getByText("Want to stretch or keep going?", { exact: false })).toHaveCount(0);
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByText("Add a reflection", { exact: true }).click();
+  await page.getByLabel("Restarting after a break felt easy").selectOption("1");
+  await page.getByRole("button", { name: "Save reflection" }).click();
+  await expect(page.getByText("Reflection saved.")).toBeVisible();
+  await page.getByRole("button", { name: "Check-in", exact: true }).click();
+  await expect(page.getByText("You rated restarting as difficult last time.", { exact: false })).toBeVisible();
+  await page.getByRole("button", { name: "Try it this session" }).click();
+  await page.getByRole("button", { name: "See my suggestion" }).click();
+  await page.getByRole("button", { name: "Start Flow" }).click();
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByLabel("Next step after the break (optional)").fill("Reread the prompt");
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByRole("button", { name: "End break" }).click();
+  await page.getByRole("button", { name: "Resume this task" }).click();
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByText("Add a reflection", { exact: true }).click();
+  await page.getByLabel("Did leaving a next step help?").selectOption("true");
+  await page.getByRole("button", { name: "Save reflection" }).last().click();
+  await expect(page.getByText("Reflection saved.")).toBeVisible();
 });
 
 test("Chill and manual study are usable on a narrow screen", async ({ page }) => {
@@ -123,6 +201,7 @@ test("keyboard focus, theme persistence, and optional Flow reminders", async ({ 
   await theme.focus();
   await page.keyboard.press("Enter");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("haven.study-data.v1") ?? "{}").preferences?.isDark)).toBe(false);
   await page.reload();
   await expect(page.getByRole("button", { name: "Use dark theme" })).toBeVisible();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
