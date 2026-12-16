@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { RefObject } from "react";
-import { Download, History, Trash2 } from "lucide-react";
-import { researchExport, studyTotals } from "./data";
+import { Bookmark, Download, History, Trash2, Upload } from "lucide-react";
+import { readSnapshot, researchExport, setSavedCue, studyTotals } from "./data";
 import type { HavenData } from "./data";
 import type { StudySession } from "./session";
 
@@ -55,6 +55,14 @@ function SessionEntry({ session, update }: { session: StudySession; update: Upda
       {session.checkpoint && <p className="break-words text-sm text-muted-foreground">
         {session.checkpointReached ? "Stopping point reached" : "Stopping point"}: {session.checkpoint}
       </p>}
+      {session.breakNote && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/35 p-3">
+        <p className="min-w-0 break-words text-sm">{session.breakNote}</p>
+        <button type="button" className={button} aria-pressed={!!session.cueSaved} onClick={() => {
+          void update((data) => setSavedCue(data, session.id, !session.cueSaved));
+        }}>
+          <Bookmark className="size-4" aria-hidden="true" /> {session.cueSaved ? "Remove saved cue" : "Save as study cue"}
+        </button>
+      </div>}
       <details>
         <summary className="w-fit cursor-pointer rounded text-sm font-medium focus-visible:outline-2 focus-visible:outline-primary">{session.reflection || session.feedback ? "Edit reflection" : "Add a reflection"}</summary>
         <form className="mt-3 grid gap-4" onSubmit={async (event) => {
@@ -114,11 +122,13 @@ function SessionEntry({ session, update }: { session: StudySession; update: Upda
   );
 }
 
-export function HistoryView({ headingRef, data, update }: {
-  headingRef: RefObject<HTMLHeadingElement | null>; data: HavenData; update: Update;
+export function HistoryView({ headingRef, data, update, busySession }: {
+  headingRef: RefObject<HTMLHeadingElement | null>; data: HavenData; update: Update; busySession: boolean;
 }) {
   const { sessions, transitions, preferences } = data;
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [backup, setBackup] = useState<HavenData | null>(null);
+  const [readingBackup, setReadingBackup] = useState(false);
   const [notice, setNotice] = useState("");
   const totals = studyTotals(sessions);
   const entries = [...sessions].sort((first, second) => second.startedAt - first.startedAt);
@@ -143,8 +153,40 @@ export function HistoryView({ headingRef, data, update }: {
         <h3 className="font-serif text-xl">Your data</h3>
         <div className="flex flex-wrap gap-2">
           <button className={button} onClick={() => downloadJson("haven-personal-export.json", data)}><Download className="size-4" aria-hidden="true" /> Export my data</button>
+          <label className={`${button} relative ${busySession || readingBackup ? "opacity-50" : "cursor-pointer"} focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary`}>
+            <Upload className="size-4" aria-hidden="true" /> Import a personal backup
+            <input className="sr-only" type="file" accept=".json,application/json" disabled={busySession || readingBackup}
+              onChange={async (event) => {
+                const input = event.currentTarget;
+                const file = input.files?.[0];
+                if (!file) return;
+                setReadingBackup(true);
+                setBackup(null);
+                setNotice("");
+                try {
+                  setBackup(readSnapshot(JSON.parse(await file.text())));
+                } catch {
+                  setNotice("Choose a personal backup from Export my data.");
+                } finally {
+                  input.value = "";
+                  setReadingBackup(false);
+                }
+              }} />
+          </label>
           {(sessions.length > 0 || transitions.length > 0) && <button className={button} onClick={() => setConfirmDelete(true)}><Trash2 className="size-4" aria-hidden="true" /> Clear device history</button>}
         </div>
+        {busySession && <p className="text-sm text-muted-foreground">Finish the active session before restoring a backup.</p>}
+        {backup && <div className="grid gap-2 rounded-xl border border-border p-3">
+          <p className="text-sm">Restore {backup.sessions.length} sessions and {backup.tasks.length} tasks? This replaces this browser’s Haven data. You can export a copy first.</p>
+          <div className="flex flex-wrap gap-2">
+            <button className={button} disabled={busySession} onClick={async () => {
+              await update(() => backup);
+              setBackup(null);
+              setNotice("Backup restored.");
+            }}>Restore backup</button>
+            <button className={button} onClick={() => setBackup(null)}>Cancel restore</button>
+          </div>
+        </div>}
         {confirmDelete && <div className="grid gap-2 rounded-xl border border-border p-3">
           <p className="text-sm">Delete finished sessions, transitions, and reflections from this device?</p>
           <div className="flex flex-wrap gap-2">

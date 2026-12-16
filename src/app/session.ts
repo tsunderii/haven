@@ -1,12 +1,14 @@
 import type { CheckIn, FocusMode, Recommendation, SessionPlan, StudyCondition } from "./study.ts";
 
 export type SessionOutcome = "completed" | "ended" | "reset";
-export type SessionEventKind =
-  | "recommendation_shown" | "recommendation_accepted" | "recommendation_overridden"
-  | "paused" | "resumed" | "duration_adjusted" | "mode_changed" | "focus_target_reached" | "focus_extended"
-  | "break_offered" | "break_started" | "break_skipped" | "break_completed" | "focus_resumed_after_break"
-  | "nudge_offered" | "nudge_dismissed" | "restart_offered" | "restart_accepted" | "restart_dismissed"
-  | "reset_suggestion_requested" | "reset_suggestion_dismissed";
+export const SESSION_EVENT_KINDS = [
+  "recommendation_shown", "recommendation_accepted", "recommendation_overridden",
+  "paused", "resumed", "duration_adjusted", "mode_changed", "focus_target_reached", "focus_extended",
+  "break_offered", "break_started", "break_skipped", "break_completed", "focus_resumed_after_break",
+  "nudge_offered", "nudge_dismissed", "restart_offered", "restart_accepted", "restart_dismissed",
+  "reset_suggestion_requested", "reset_suggestion_dismissed",
+] as const;
+export type SessionEventKind = typeof SESSION_EVENT_KINDS[number];
 
 export interface SessionEvent {
   kind: SessionEventKind;
@@ -25,6 +27,7 @@ export interface SessionContext {
   recommendation?: Recommendation;
   studyContext?: "together";
   checkpoint?: string;
+  startingCue?: string;
   experiment?: { kind: "leave-next-step"; sourceSessionId: string };
 }
 
@@ -38,6 +41,7 @@ export interface StudySession extends SessionContext {
   reflection?: string;
   feedback?: Partial<Record<"control" | "interruptions" | "restart", number>>;
   breakNote?: string;
+  cueSaved?: boolean;
   checkpointReached?: boolean;
   experimentTried?: boolean;
   experimentHelpful?: boolean;
@@ -189,7 +193,7 @@ export function endClock(clock: SessionClock, now: number, outcome: SessionOutco
 export function completedSession(clock: SessionClock): StudySession | null {
   if (clock.endedAt === null || clock.outcome === null) return null;
   const { id, plan, condition, taskId, taskName, checkIn, recommendation, startedAt, endedAt, focusMs, breakMs, outcome, events,
-    studyContext, checkpoint, experiment, breakNote, checkpointReached, experimentTried } = clock;
+    studyContext, checkpoint, startingCue, experiment, breakNote, checkpointReached, experimentTried } = clock;
   return { id, plan, condition, taskId, taskName, checkIn, recommendation, startedAt, endedAt, focusSeconds: Math.floor(focusMs / 1_000), breakSeconds: Math.floor(breakMs / 1_000),
-    outcome, events, studyContext, checkpoint, experiment, breakNote: breakNote?.trim() || undefined, checkpointReached, experimentTried };
+    outcome, events, studyContext, checkpoint, startingCue, experiment, breakNote: breakNote?.trim() || undefined, checkpointReached, experimentTried };
 }

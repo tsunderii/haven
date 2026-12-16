@@ -1,6 +1,9 @@
 import { DEFAULT_PROFILE } from "./study.ts";
 import type { InterruptionTolerance, ReminderTone, StudyCondition, StudyProfile, TransitionStyle } from "./study.ts";
-import type { StudySession } from "./session.ts";
+import type { SessionContext, StudySession } from "./session.ts";
+import { SESSION_EVENT_KINDS } from "./session.ts";
+
+export type StudyStart = Pick<SessionContext, "taskId" | "taskName" | "checkpoint" | "startingCue">;
 
 export interface ScheduledTask {
   id: string;
@@ -65,7 +68,10 @@ export function readSnapshot(raw: unknown): HavenData {
   if (data.tasks.some((task) => !task || typeof task.id !== "string" || typeof task.text !== "string" || typeof task.completed !== "boolean" || !Number.isFinite(task.duration))
     || data.sessions.some((session) => !session || typeof session.id !== "string" || !session.plan || !["timer", "flow", "chill"].includes(session.plan.mode)
       || !Number.isFinite(session.focusSeconds) || !Number.isFinite(session.breakSeconds) || !Number.isFinite(session.startedAt)
-      || !Number.isFinite(session.endedAt) || !Array.isArray(session.events))) {
+      || !Number.isFinite(session.endedAt) || !Number.isFinite(new Date(session.startedAt).getTime())
+      || !Array.isArray(session.events) || session.events.some((event) => !event || !SESSION_EVENT_KINDS.includes(event.kind))
+      || [session.taskName, session.checkpoint, session.breakNote, session.startingCue, session.reflection]
+        .some((value) => value != null && typeof value !== "string"))) {
     throw new Error("Some Haven records could not be read.");
   }
   const defaults = emptyData().preferences;
@@ -75,6 +81,26 @@ export function readSnapshot(raw: unknown): HavenData {
 export function addSession(data: HavenData, session: StudySession): HavenData {
   if (data.sessions.some(({ id }) => id === session.id)) return data;
   return { ...data, sessions: [session, ...data.sessions] };
+}
+
+export function pickUpLastTask(data: HavenData): StudyStart | undefined {
+  const last = [...data.sessions].sort((first, second) => second.endedAt - first.endedAt)[0];
+  if (last && !last.checkpointReached && last.outcome !== "reset"
+    && !data.tasks.some((task) => task.id === last.taskId && task.completed)) {
+    const startingCue = last.breakNote || last.startingCue;
+    if (last.taskName || last.checkpoint || startingCue) {
+      return { taskId: last.taskId, taskName: last.taskName, checkpoint: last.checkpoint, startingCue };
+    }
+  }
+  const next = data.tasks.find((task) => !task.completed);
+  return next ? { taskId: next.id, taskName: next.text } : undefined;
+}
+
+export function setSavedCue(data: HavenData, id: string, saved: boolean): HavenData {
+  return {
+    ...data,
+    sessions: data.sessions.map((session) => session.id === id && session.breakNote ? { ...session, cueSaved: saved } : session),
+  };
 }
 
 export function studyTotals(sessions: StudySession[]) {

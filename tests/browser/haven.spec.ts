@@ -191,6 +191,8 @@ test("Chill and manual study are usable on a narrow screen", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Make it yours" })).toBeVisible();
   expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(375);
   await page.reload();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  await page.getByRole("button", { name: "Start new session" }).click();
   await expect(page.getByRole("heading", { name: "Make it yours" })).toBeVisible();
 });
 
@@ -216,4 +218,66 @@ test("keyboard focus, theme persistence, and optional Flow reminders", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Want to stretch or keep going?" })).toBeVisible();
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByText("Want to stretch or keep going?", { exact: false })).toHaveCount(0);
+});
+
+test("the sample runs through extension, a break, and returning without filing a session", async ({ page }) => {
+  await page.goto("/?demo=1");
+  const sample = page.getByRole("dialog", { name: "Your focus block ended" });
+  await expect(sample).toBeVisible();
+  await sample.getByRole("button", { name: "Keep going" }).click();
+  await expect(page.getByRole("heading", { name: "Five more minutes" })).toBeVisible();
+  await page.getByRole("button", { name: "Jump to the next stopping point" }).click();
+  await page.getByLabel("Next step after the break").fill("Read the next page");
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByRole("button", { name: "End sample break" }).click();
+  await expect(page.getByText("Read the next page", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Resume this task" }).click();
+  expect(await page.evaluate(() => localStorage.getItem("haven.study-data.v1"))).toBeNull();
+  await page.getByRole("button", { name: "Start my own session" }).click();
+  await expect(page.getByRole("heading", { name: "What fits right now?" })).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("demo")).toBe(false);
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("Your finished sessions will appear here.")).toBeVisible();
+});
+
+test("Today brings back an unfinished task and saved cues survive a personal backup transfer", async ({ page }) => {
+  await skipOnboarding(page);
+  await page.getByRole("button", { name: "Skip to manual setup" }).click();
+  await page.getByLabel("Task name (optional)").fill("History essay");
+  await page.getByLabel("Stopping point (optional)").fill("Finish the outline");
+  await page.getByRole("button", { name: "Start Timer" }).click();
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByLabel("Next step after the break (optional)").fill("Find two sources");
+  await page.getByRole("button", { name: "Take a break" }).click();
+  await page.getByRole("button", { name: "End break" }).click();
+  await page.getByRole("button", { name: "Finish session" }).click();
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Save as study cue" }).click();
+  await expect(page.getByRole("button", { name: "Remove saved cue" })).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "Export my data" }).click(),
+  ]);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Today" })).toBeVisible();
+  await page.getByRole("button", { name: "Continue studying" }).click();
+  await expect(page.getByLabel("Task name (optional)")).toHaveValue("History essay");
+  await expect(page.getByLabel("Stopping point (optional)")).toHaveValue("Finish the outline");
+  await expect(page.getByText("Your next step: Find two sources")).toBeVisible();
+
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "Clear device history" }).click();
+  await page.getByRole("button", { name: "Delete device history" }).click();
+  await expect(page.getByText("Your finished sessions will appear here.")).toBeVisible();
+  const personalBackup = await readFile((await download.path())!);
+  await page.getByLabel("Import a personal backup").setInputFiles({
+    name: "haven-personal-export.json", mimeType: "application/json", buffer: personalBackup,
+  });
+  await page.getByRole("button", { name: "Restore backup" }).click();
+  await expect(page.getByText("Backup restored.")).toBeVisible();
+  await page.getByRole("button", { name: "Today", exact: true }).click();
+  const cues = page.getByRole("region", { name: "Saved study cues" });
+  await expect(cues.getByText("Find two sources", { exact: true })).toBeVisible();
+  await cues.getByRole("button", { name: "Use this cue" }).click();
+  await expect(page.getByText("Your next step: Find two sources")).toBeVisible();
 });

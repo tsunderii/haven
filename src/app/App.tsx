@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
   Play, Pause, RotateCcw, Settings, Moon, Sun, Coffee, Clock, Brain, Sparkles,
   ChevronRight, Plus, Minus, Check, X, Calendar, Headphones, ListTodo, CheckCircle2,
-  Circle, History, Square, Leaf,
+  Circle, History, House, Square, Leaf,
 } from "lucide-react";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import {
@@ -20,13 +20,16 @@ import {
 import type { SessionClock, SessionContext, SessionEvent } from "./session";
 import { addSession, restartExperiment } from "./data";
 import { readSessionCheckpoint, writeSessionCheckpoint } from "./sessionCheckpoint";
-import type { Atmosphere, Preferences, ScheduledTask } from "./data";
+import type { Atmosphere, Preferences, ScheduledTask, StudyStart } from "./data";
 import { hasSavedSession, useHavenData } from "./useHavenData";
 import { HistoryView } from "./HistoryView";
 import { CloudSettings } from "./CloudSettings";
+import { SampleSession } from "./SampleSession";
+import { StudyHome } from "./StudyHome";
+import { fieldClass, focusRing, panelClass, primaryButton, secondaryButton } from "./studyStyles";
 
 type OnboardingScreen = 1 | 2 | 3 | 4 | 5;
-type ProductivityMode = FocusMode | "setup" | "schedule" | "preferences" | "history";
+type ProductivityMode = FocusMode | "today" | "setup" | "schedule" | "preferences" | "history";
 
 const ATMOSPHERES: Record<Atmosphere, string> = {
   rain: "Rainy window", cafe: "Cozy café", forest: "Woodland", space: "Night sky", minimal: "Off",
@@ -45,11 +48,6 @@ const MODE_DETAILS = {
   chill: { label: "Chill", icon: Headphones, description: "A quiet, low-pressure space at your own pace." },
 };
 const FOCUS_MODES: FocusMode[] = ["timer", "flow", "chill"];
-const focusRing = "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary";
-const primaryButton = `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground hover:brightness-95 disabled:opacity-60 ${focusRing}`;
-const secondaryButton = `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-secondary/40 px-4 py-2.5 text-sm font-medium text-foreground hover:bg-secondary ${focusRing}`;
-const fieldClass = `block min-h-11 w-full min-w-0 rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground ${focusRing}`;
-const panelClass = "rounded-3xl border border-border/70 bg-card p-5 sm:p-7";
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1.5 text-sm font-medium"><span>{label}</span>{children}</label>;
@@ -90,6 +88,7 @@ export default function App() {
   };
 
   const [currentScreen, setCurrentScreen] = useState<OnboardingScreen>(1);
+  const [sampleOpen, setSampleOpen] = useState(() => new URLSearchParams(location.search).get("demo") === "1");
   const [onboardingSuggestion, setOnboardingSuggestion] = useState(false);
   const [newTodoText, setNewTodoText] = useState("");
   const [newTodoDuration, setNewTodoDuration] = useState(30);
@@ -101,7 +100,7 @@ export default function App() {
   const [recovered] = useState(readSessionCheckpoint);
   const [clock, setClock] = useState<SessionClock | null>(() =>
     recovered?.phase === "done" || data.sessions.some(({ id }) => id === recovered?.id) ? null : recovered);
-  const [currentView, setCurrentView] = useState<ProductivityMode>(clock?.plan.mode ?? "setup");
+  const [currentView, setCurrentView] = useState<ProductivityMode>(clock?.plan.mode ?? "today");
   const clockRef = useRef(clock);
   const [now, setNow] = useState(Date.now);
   const [idleMinutes, setIdleMinutes] = useState(recovered?.plan.mode === "timer" ? recovered.plan.minutes : 25);
@@ -109,6 +108,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const [checkpointWarning, setCheckpointWarning] = useState(false);
   const [checkpoint, setCheckpoint] = useState("");
+  const [startingCue, setStartingCue] = useState("");
   const [experiment, setExperiment] = useState<SessionContext["experiment"]>();
   const recoveredCompletion = useRef(recovered?.phase === "done" ? recovered : null);
   const [taskName, setTaskName] = useState("");
@@ -181,22 +181,32 @@ export default function App() {
     setNotice("");
   }
 
-  function openCheckIn(item?: ScheduledTask, nextCondition = condition) {
+  function openCheckIn(item?: ScheduledTask, seed?: StudyStart) {
     navigate("setup");
     setScheduledTask(item ?? null);
-    setTaskName(item?.text ?? "");
-    setCheckpoint("");
+    setTaskName(item?.text ?? seed?.taskName ?? "");
+    setCheckpoint(seed?.checkpoint ?? "");
+    setStartingCue(seed?.startingCue ?? "");
     setExperiment(undefined);
     const input = { ...DEFAULT_CHECK_IN, minutes: item?.duration ?? DEFAULT_CHECK_IN.minutes };
     setCheckIn(input);
-    setSetupStep(nextCondition === "manual" ? "manual" : "check-in");
-    setPlan(nextCondition === "manual" ? { mode: "timer", minutes: input.minutes, rest: 0 } : null);
+    setSetupStep(condition === "manual" ? "manual" : "check-in");
+    setPlan(condition === "manual" ? { mode: "timer", minutes: input.minutes, rest: 0 } : null);
     setSuggestion(null);
     setRecommendedAt(null);
-    if (currentView === "setup" && setupStep === (nextCondition === "manual" ? "manual" : "check-in")) {
+    if (currentView === "setup" && setupStep === (condition === "manual" ? "manual" : "check-in")) {
       stepHeading.current?.focus();
       requestedHeadingFocus.current = false;
     }
+  }
+
+  function closeSample() {
+    const url = new URL(location.href);
+    if (url.searchParams.has("demo")) {
+      url.searchParams.delete("demo");
+      history.replaceState(history.state, "", url);
+    }
+    setSampleOpen(false);
   }
 
   function openPlan(step: "review" | "manual") {
@@ -238,6 +248,7 @@ export default function App() {
       taskId: scheduledTask?.id, taskName: taskName.trim() || undefined,
       checkIn: recommendation ? checkIn : undefined, recommendation,
       checkpoint: checkpoint.trim() || undefined, studyContext: checkIn.context, experiment,
+      startingCue: startingCue.trim() || undefined,
     }, events);
   }
 
@@ -320,6 +331,7 @@ export default function App() {
   }, [currentView, setupStep, currentScreen, onboardingSuggestion, onboardingComplete]);
 
   const NAV_TABS = [
+    { id: "today", label: "Today", icon: House },
     { id: "setup", label: condition === "manual" ? "New session" : "Check-in", icon: Sparkles },
     { id: "schedule", label: "Schedule", icon: Calendar },
     { id: "chill", label: "Chill Mode", icon: Headphones },
@@ -433,7 +445,8 @@ export default function App() {
       <Leaf className="size-4" aria-hidden="true" /> I need a reset
     </button>}
   </>;
-  const nextStep = active?.phase === "focus" && active.events.some(({ kind }) => kind === "focus_resumed_after_break") && active.breakNote?.trim();
+  const resumedStep = active?.events.some(({ kind }) => kind === "focus_resumed_after_break") && active.breakNote?.trim();
+  const nextStep = active?.phase === "focus" && (resumedStep || active.startingCue);
   const sessionGoal = active && (active.checkpoint || active.studyContext === "together" || nextStep) && (
     <div className="mt-3 space-y-1 text-sm text-muted-foreground">
       {active.checkpoint && <p className="break-words">Stopping point: {active.checkpoint}</p>}
@@ -449,6 +462,10 @@ export default function App() {
   );
   const focusSetupFields = (
     <>
+      {startingCue && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border p-3">
+        <p className="break-words text-sm">Your next step: {startingCue}</p>
+        <button type="button" className={secondaryButton} onClick={() => setStartingCue("")}>Remove cue</button>
+      </div>}
       <Field label="Stopping point (optional)">
         <input className={fieldClass} maxLength={160} placeholder="e.g. Finish the outline" value={checkpoint} onChange={(event) => setCheckpoint(event.target.value)} />
       </Field>
@@ -533,10 +550,17 @@ export default function App() {
     </div>
   );
 
+  const sampleSession = sampleOpen && <SampleSession onClose={closeSample} onStart={() => {
+    closeSample();
+    if (!onboardingComplete) setPreference("onboardingComplete", true);
+    openCheckIn();
+  }} />;
+
   // If onboarding is complete, show the full app
   if (onboardingComplete) {
     return (
       <MotionConfig reducedMotion="user">
+      {sampleSession}
       <div className="min-h-screen w-full bg-background text-foreground overflow-hidden relative">
         {/* Atmosphere Background */}
         {atmosphere !== "minimal" && activePlan?.layout !== "minimal" && <div
@@ -618,6 +642,12 @@ export default function App() {
               <button className={secondaryButton} onClick={() => navigate(clock.plan.mode)}>Return to session</button>
             </div>}
             <>
+              {currentView === "today" && <StudyHome
+                key="today" headingRef={stepHeading} data={data}
+                onStart={(seed) => openCheckIn(todoItems.find((task) => task.id === seed?.taskId && !task.completed), seed)}
+                onDemo={() => setSampleOpen(true)}
+                onHistory={() => navigate("history")}
+              />}
               {currentView === "setup" && (
                 <section key="setup" className={`mx-auto max-w-xl space-y-5 ${panelClass}`}>
                   <div className="space-y-2">
@@ -678,6 +708,7 @@ export default function App() {
                       </Field>}
                       {setupStep === "manual" && focusSetupFields}
                       {setupStep === "review" && checkpoint.trim() && <p className="break-words text-sm">Stopping point: {checkpoint.trim()}</p>}
+                      {setupStep === "review" && startingCue && <p className="break-words text-sm">Your next step: {startingCue}</p>}
                       {setupStep === "review" && checkIn.context === "together" && <p className="text-sm text-muted-foreground">Studying together · Automatic check-ins are off</p>}
                       {experiment && <p className="text-sm text-muted-foreground">Experiment for this session: leave one next step before a break.</p>}
                       <ChoiceField label="Focus mode" options={{ timer: "Timer (Pomodoro)", flow: "Flow", chill: "Chill" }} value={plan.mode} onChange={(mode) => {
@@ -724,7 +755,7 @@ export default function App() {
                 </section>
               )}
               {currentView === "history" && <HistoryView
-                key="history" headingRef={stepHeading} data={data} update={update}
+                key="history" headingRef={stepHeading} data={data} update={update} busySession={!!clock || !!transition}
               />}
               {/* SCHEDULE VIEW */}
               {currentView === "schedule" && (
@@ -1246,6 +1277,7 @@ export default function App() {
   // Otherwise show onboarding
   return (
     <MotionConfig reducedMotion="user">
+    {sampleSession}
     <div className="min-h-screen w-full bg-gradient-to-br from-background via-secondary/20 to-accent/30 flex items-center justify-center p-4">
       {/* Mobile container */}
       <div className="w-full max-w-md mx-auto py-6">
@@ -1355,7 +1387,10 @@ export default function App() {
                 <span>Get Started</span>
                 <ChevronRight className="w-5 h-5" />
               </motion.button>
-              <button className={`mt-3 ${secondaryButton}`} onClick={completeOnboarding}>Skip onboarding</button>
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                <button className={secondaryButton} onClick={() => setSampleOpen(true)}>Try a sample session</button>
+                <button className={secondaryButton} onClick={completeOnboarding}>Skip onboarding</button>
+              </div>
             </motion.div>
           )}
 
