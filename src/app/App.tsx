@@ -102,6 +102,7 @@ export default function App() {
   const clockRef = useRef(clock);
   const [now, setNow] = useState(Date.now);
   const [idleMinutes, setIdleMinutes] = useState(25);
+  const [idleRest, setIdleRest] = useState<number | null>(null);
   const [notice, setNotice] = useState("");
   const [restartSession, setRestartSession] = useState<StudySession | null>(null);
   const [taskName, setTaskName] = useState("");
@@ -123,13 +124,14 @@ export default function App() {
   const timeRemaining = active ? remainingSeconds(active, now) : idleMinutes * 60;
   const elapsedSeconds = active ? Math.floor(elapsed(active, now).focusMs / 1_000) : 0;
   const transitionCountdown = transition ? Math.ceil(Math.max(0, transition.endsAt - now) / 1_000) : 0;
-  const showNudge = !!active && remindersEnabled && active.events.some(({ kind }) => kind === "nudge_offered") && !active.events.some(({ kind }) => kind === "nudge_dismissed");
+  const showNudge = !!active && remindersEnabled && interruptions !== "low"
+    && active.events.some(({ kind }) => kind === "nudge_offered") && !active.events.some(({ kind }) => kind === "nudge_dismissed");
   const lastResetEvent = active?.events.slice().reverse().find(({ kind }) => kind === "reset_suggestion_requested" || kind === "reset_suggestion_dismissed");
   const showResetSuggestion = lastResetEvent?.kind === "reset_suggestion_requested";
 
   function saveClock(next: SessionClock | null) {
     const breakCompleted = next?.events.some(({ kind }) => kind === "break_completed");
-    const offerRestart = next?.phase === "done" && !!next.recommendation && breakCompleted && remindersEnabled && interruptions !== "low";
+    const offerRestart = next?.phase === "done" && next.condition === "adaptive" && breakCompleted && remindersEnabled && interruptions !== "low";
     const finished = next && completedSession(offerRestart ? recordEvent(next, "restart_offered", Date.now()) : next);
     if (finished) {
       void update((saved) => addSession(saved, finished));
@@ -205,6 +207,10 @@ export default function App() {
       events.push({ kind: changed ? "recommendation_overridden" : "recommendation_accepted", at: timestamp, mode: nextPlan.mode });
       if (nextPlan.mode !== recommendation.mode) events.push({ kind: "mode_changed", at: timestamp, mode: nextPlan.mode });
     }
+    if (nextPlan.mode === "timer") {
+      setIdleMinutes(nextPlan.minutes);
+      setIdleRest(nextPlan.rest);
+    }
     startNewSession({
       plan: nextPlan, condition,
       taskId: scheduledTask?.id, taskName: taskName.trim() || undefined,
@@ -218,7 +224,7 @@ export default function App() {
       return;
     }
     startNewSession({
-      plan: { mode, minutes: mode === "timer" ? idleMinutes : 20, rest: mode === "timer" ? transitionSeconds(transitionStyle, idleMinutes, customTransitionTime, 300) : 0 },
+      plan: { mode, minutes: mode === "timer" ? idleMinutes : 20, rest: mode === "timer" ? idleRest ?? transitionSeconds(transitionStyle, idleMinutes, customTransitionTime, 300) : 0 },
       condition,
     });
   }
@@ -240,7 +246,7 @@ export default function App() {
       const current = clockRef.current;
       if (current?.runningSince != null) {
         let next = advanceClock(current, timestamp);
-        const allowNudge = !!next.recommendation && remindersEnabled && interruptions !== "low" && next.plan.layout !== "minimal";
+        const allowNudge = next.condition === "adaptive" && remindersEnabled && interruptions !== "low" && next.plan.layout !== "minimal";
         if (next.phase === "focus" && next.plan.mode !== "timer" && allowNudge
           && elapsed(next, timestamp).focusMs >= next.focusTargetMs && !next.events.some(({ kind }) => kind === "nudge_offered")) {
           next = recordEvent(next, "nudge_offered", timestamp);
@@ -887,7 +893,7 @@ export default function App() {
                         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1">
                           <div className="text-2xl font-light font-mono tracking-tight sm:text-6xl" role="timer">{formatTime(timeRemaining)}</div>
                           <div className="px-2 text-center text-sm text-muted-foreground">
-                            {isBreak ? `of ${formatTime(breakDuration)} rest` : `of ${workDuration}m focus`}
+                            {isBreak ? `of ${formatTime(breakDuration)} rest` : `of ${formatTime(active ? Math.ceil(active.focusTargetMs / 1_000) : workDuration * 60)} focus`}
                           </div>
                         </div>
                       </div>

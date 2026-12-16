@@ -115,3 +115,26 @@ test("Chill and manual study are usable on a narrow screen", async ({ page }) =>
   await page.reload();
   await expect(page.getByRole("heading", { name: "Make it yours" })).toBeVisible();
 });
+
+test("keyboard focus, theme persistence, and optional Flow reminders", async ({ page }) => {
+  await page.clock.install();
+  await skipOnboarding(page);
+  const theme = page.getByRole("button", { name: "Use light theme" });
+  await theme.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Use dark theme" })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  const flow = page.getByRole("button", { name: "Flow Mode" });
+  await flow.focus();
+  await page.keyboard.press("Enter");
+  const heading = page.getByRole("heading", { name: "Flow Mode" });
+  await expect(heading).toBeFocused();
+  expect(await heading.evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");
+  await page.getByRole("button", { name: "Start Flow" }).click();
+  await page.clock.fastForward(20 * 60_000);
+  await expect(page.getByRole("status").filter({ hasText: "Want to stretch or keep going?" })).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+  await expect(page.getByText("Want to stretch or keep going?", { exact: false })).toHaveCount(0);
+});
