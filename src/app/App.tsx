@@ -1,359 +1,43 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import {
-  Play,
-  Pause,
-  RotateCcw,
-  Settings,
-  Moon,
-  Sun,
-  Coffee,
-  Clock,
-  Brain,
-  Sparkles,
-  ChevronRight,
-  Plus,
-  Minus,
-  Check,
-  X,
-  Music,
-  CloudRain,
-  Trees,
-  Rocket,
-  Minimize2,
-  PenLine,
-  BarChart3,
-  Zap,
-  Heart,
-  Droplet,
-  Flower2,
-  Calendar,
-  TrendingUp,
-  Headphones,
-  SkipForward,
-  SkipBack,
-  Volume2,
-  Bell,
-  BellOff,
-  Tv2,
-  ListTodo,
-  CheckCircle2,
-  Circle,
-  Flame,
+  Play, Pause, RotateCcw, Settings, Moon, Sun, Coffee, Clock, Brain, Sparkles,
+  ChevronRight, Plus, Minus, Check, X, Calendar, Headphones, ListTodo, CheckCircle2,
+  Circle, History, Square, Leaf,
 } from "lucide-react";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
+import {
+  DEFAULT_CHECK_IN, HABITS, CHALLENGES, PREFERENCES, TASK_TYPES, ENERGY_LEVELS,
+  INTENTIONS, DIFFICULTIES, MOTIVATIONS, URGENCIES, makePlan, suggestMode, recommend,
+  modeNudge, transitionSeconds, validMinutes,
+} from "./study";
+import type {
+  CheckIn, FocusMode, Recommendation, SessionPlan, StudyProfile, StudyCondition,
+} from "./study";
+import {
+  adjustClock, advanceClock, completedSession, elapsed, endClock, pauseClock,
+  recordEvent, remainingSeconds, resumeClock, skipBreak, startClock,
+} from "./session";
+import type { SessionClock, SessionContext, SessionEvent, StudySession } from "./session";
+import { addSession } from "./data";
+import type { Atmosphere, Preferences, ScheduledTask } from "./data";
+import { useHavenData } from "./useHavenData";
+import { HistoryView } from "./HistoryView";
+import { CloudSettings } from "./CloudSettings";
 
 type OnboardingScreen = 1 | 2 | 3 | 4 | 5;
-type FocusMode = "timer" | "flow" | "chill";
-type ReminderTone = "gentle" | "direct" | "motivational" | "minimal" | "cozy" | null;
-type TransitionStyle = "quick" | "long" | "none" | "custom" | null;
+type ProductivityMode = FocusMode | "setup" | "schedule" | "preferences" | "history";
 
-type ProductivityMode = FocusMode | "setup" | "schedule" | "preferences";
-type MoodType = "energized" | "calm" | "focused" | "tired" | "stressed" | "happy";
-type AtmosphereType = "cafe" | "rain" | "forest" | "space" | "minimal";
-
-interface Task {
-  id: string;
-  name: string;
-  timeSpent: number;
-  isActive: boolean;
-  color: string;
-}
-
-interface ChillTask {
-  id: string;
-  label: string;
-  done: boolean;
-}
-
-interface Session {
-  id: string;
-  taskName: string;
-  duration: number;
-  mode: "timer" | "flow" | "chill";
-  mood?: MoodType;
-  timestamp: Date;
-  notes?: string;
-}
-
-interface JournalEntry {
-  id: string;
-  date: Date;
-  mood: MoodType;
-  howDidItFeel: string;
-  distractions: string;
-  whatHelped: string;
-}
-
-interface LofiTrack {
-  title: string;
-  vibe: string;
-  duration: string;
-  color: string;
-}
-
-const LOFI_TRACKS: LofiTrack[] = [
-  { title: "Autumn Rain Study", vibe: "Warm & cozy", duration: "3:42", color: "from-amber-600 to-orange-700" },
-  { title: "Midnight Coffee Shop", vibe: "Mellow & smooth", duration: "4:18", color: "from-stone-600 to-amber-800" },
-  { title: "Early Morning Light", vibe: "Soft & hopeful", duration: "3:55", color: "from-rose-500 to-amber-600" },
-  { title: "Library Afternoons", vibe: "Focused & still", duration: "5:02", color: "from-teal-600 to-emerald-800" },
-  { title: "Candle & Rain", vibe: "Dreamy & nostalgic", duration: "4:31", color: "from-violet-600 to-indigo-800" },
-  { title: "Forest Walk Memories", vibe: "Gentle & green", duration: "3:27", color: "from-green-600 to-teal-700" },
-];
-
-const CHILL_REMINDERS = [
-  "Still flowing? You're doing wonderfully ✨",
-  "Breathe in for 4, hold for 4, out for 4 🌿",
-  "How's your posture? Roll those shoulders back",
-  "Take a tiny sip of something warm ☕",
-  "You don't have to rush. The work will get done.",
-  "Step away for 2 minutes. Stretch your legs 🚶",
-  "Notice one thing you're proud of today 🌟",
-  "A glass of water, perhaps? Hydration is self-care 💧",
-  "Close your eyes for 30 seconds. Rest them.",
-  "You're in your cozy era. Keep going 🍂",
-];
-
-const STUDY_SCENES: Record<AtmosphereType, { label: string; emoji: string; gradient: string; elements: string[] }> = {
-  cafe: {
-    label: "Rainy Café Window",
-    emoji: "☕",
-    gradient: "from-amber-950 via-orange-950 to-stone-950",
-    elements: ["☕", "📚", "🪴", "🕯️", "🍩"],
-  },
-  rain: {
-    label: "Stormy Evening Desk",
-    emoji: "🌧️",
-    gradient: "from-slate-950 via-blue-950 to-indigo-950",
-    elements: ["🌧️", "📖", "🕯️", "🫖", "🪟"],
-  },
-  forest: {
-    label: "Woodland Study Nook",
-    emoji: "🌿",
-    gradient: "from-emerald-950 via-green-950 to-teal-950",
-    elements: ["🍃", "🌿", "📗", "🦋", "🌱"],
-  },
-  space: {
-    label: "Stargazer's Desk",
-    emoji: "🌌",
-    gradient: "from-indigo-950 via-purple-950 to-violet-950",
-    elements: ["⭐", "🌙", "🔭", "📓", "✨"],
-  },
-  minimal: {
-    label: "Clean Morning Desk",
-    emoji: "🌅",
-    gradient: "from-stone-950 via-zinc-950 to-neutral-950",
-    elements: ["🌅", "📋", "✏️", "🪴", "💡"],
-  },
+const ATMOSPHERES: Record<Atmosphere, string> = {
+  rain: "Rainy window", cafe: "Cozy café", forest: "Woodland", space: "Night sky", minimal: "Off",
+};
+const ATMOSPHERE_GRADIENTS: Record<Atmosphere, string> = {
+  rain: "from-slate-900/30 via-blue-900/20 to-slate-800/30",
+  cafe: "from-amber-900/20 via-orange-800/10 to-yellow-900/20",
+  forest: "from-emerald-900/20 via-green-900/10 to-teal-900/20",
+  space: "from-indigo-900/20 via-purple-900/10 to-blue-900/30",
+  minimal: "",
 };
 
-const MOOD_ICONS: Record<MoodType, { icon: React.ReactNode; color: string }> = {
-  energized: { icon: <Zap className="w-5 h-5" />, color: "text-yellow-500" },
-  calm: { icon: <Flower2 className="w-5 h-5" />, color: "text-blue-400" },
-  focused: { icon: <Brain className="w-5 h-5" />, color: "text-purple-500" },
-  tired: { icon: <Coffee className="w-5 h-5" />, color: "text-orange-400" },
-  stressed: { icon: <Heart className="w-5 h-5" />, color: "text-red-400" },
-  happy: { icon: <Sparkles className="w-5 h-5" />, color: "text-pink-400" },
-};
-
-const ATMOSPHERE_CONFIG: Record<
-  AtmosphereType,
-  { icon: React.ReactNode; label: string; gradient: string }
-> = {
-  cafe: {
-    icon: <Coffee className="w-5 h-5" />,
-    label: "Cozy Café",
-    gradient: "from-amber-900/20 via-orange-800/10 to-yellow-900/20",
-  },
-  rain: {
-    icon: <CloudRain className="w-5 h-5" />,
-    label: "Rainy Window",
-    gradient: "from-slate-900/30 via-blue-900/20 to-slate-800/30",
-  },
-  forest: {
-    icon: <Trees className="w-5 h-5" />,
-    label: "Forest Path",
-    gradient: "from-green-900/20 via-emerald-800/10 to-teal-900/20",
-  },
-  space: {
-    icon: <Rocket className="w-5 h-5" />,
-    label: "Night Sky",
-    gradient: "from-indigo-900/30 via-purple-900/20 to-blue-900/30",
-  },
-  minimal: {
-    icon: <Minimize2 className="w-5 h-5" />,
-    label: "Minimalist",
-    gradient: "from-background via-muted/10 to-background",
-  },
-};
-
-// --- Animated atmosphere overlays for Chill Mode ---
-function ChillAtmosphereOverlay({ atmosphere }: { atmosphere: AtmosphereType }) {
-  if (atmosphere === "rain") {
-    return (
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {[...Array(30)].map((_, i) => (
-          <motion.div
-            key={i}
-            className="absolute w-px bg-blue-300/20 rounded-full"
-            style={{
-              left: `${Math.random() * 100}%`,
-              height: `${12 + Math.random() * 20}px`,
-            }}
-            initial={{ y: -30, opacity: 0 }}
-            animate={{ y: "110vh", opacity: [0, 0.6, 0] }}
-            transition={{
-              duration: 1.5 + Math.random() * 1.5,
-              repeat: Infinity,
-              delay: Math.random() * 3,
-              ease: "linear",
-            }}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (atmosphere === "forest") {
-    return (
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {["🍃", "🍂", "🌿", "🍁"].map((leaf, i) =>
-          [...Array(4)].map((_, j) => (
-            <motion.div
-              key={`${i}-${j}`}
-              className="absolute text-lg select-none"
-              style={{ left: `${Math.random() * 100}%` }}
-              initial={{ y: -40, opacity: 0, rotate: 0 }}
-              animate={{ y: "105vh", opacity: [0, 0.5, 0], rotate: 360 }}
-              transition={{
-                duration: 6 + Math.random() * 6,
-                repeat: Infinity,
-                delay: Math.random() * 8,
-                ease: "linear",
-              }}
-            >
-              {leaf}
-            </motion.div>
-          ))
-        )}
-      </div>
-    );
-  }
-
-  if (atmosphere === "space") {
-    return (
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {[...Array(40)].map((_, i) => (
-          <motion.div
-            key={i}
-            className="absolute w-1 h-1 bg-white rounded-full"
-            style={{
-              left: `${Math.random() * 100}%`,
-              top: `${Math.random() * 100}%`,
-            }}
-            animate={{ opacity: [0.2, 1, 0.2], scale: [1, 1.5, 1] }}
-            transition={{
-              duration: 2 + Math.random() * 4,
-              repeat: Infinity,
-              delay: Math.random() * 4,
-            }}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (atmosphere === "cafe") {
-    return (
-      <div className="absolute inset-0 overflow-hidden pointer-events-none">
-        {[...Array(6)].map((_, i) => (
-          <motion.div
-            key={i}
-            className="absolute text-amber-300/20 text-4xl select-none"
-            style={{ left: `${10 + i * 16}%`, bottom: "5%" }}
-            animate={{ y: [0, -40, 0], opacity: [0, 0.3, 0], scale: [1, 0.7, 0.4] }}
-            transition={{
-              duration: 3 + Math.random() * 2,
-              repeat: Infinity,
-              delay: i * 0.8,
-            }}
-          >
-            ˜
-          </motion.div>
-        ))}
-      </div>
-    );
-  }
-
-  return null;
-}
-
-// --- Cozy Desk Scene ---
-function CozySideScene({ atmosphere }: { atmosphere: AtmosphereType }) {
-  const scene = STUDY_SCENES[atmosphere];
-  return (
-    <div className={`relative w-full h-56 rounded-2xl overflow-hidden bg-gradient-to-b ${scene.gradient}`}>
-      <ChillAtmosphereOverlay atmosphere={atmosphere} />
-      {/* Desk surface */}
-      <div className="absolute bottom-0 left-0 right-0 h-16 bg-stone-800/60 border-t border-white/5" />
-      {/* Lamp glow */}
-      <motion.div
-        className="absolute top-4 right-8 w-24 h-24 rounded-full blur-2xl opacity-30"
-        style={{ background: atmosphere === "space" ? "#6366f1" : "#fbbf24" }}
-        animate={{ opacity: [0.2, 0.4, 0.2] }}
-        transition={{ duration: 3, repeat: Infinity }}
-      />
-      {/* Scene elements on desk */}
-      <div className="absolute bottom-3 left-0 right-0 flex items-end justify-center gap-4 px-6">
-        {scene.elements.map((emoji, i) => (
-          <motion.span
-            key={i}
-            className="text-2xl select-none"
-            animate={{ y: [0, -3, 0] }}
-            transition={{ duration: 2.5 + i * 0.3, repeat: Infinity, delay: i * 0.2 }}
-          >
-            {emoji}
-          </motion.span>
-        ))}
-      </div>
-      {/* Label */}
-      <div className="absolute top-3 left-4">
-        <span className="text-xs text-white/50 font-medium tracking-wider uppercase">
-          {scene.label}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-interface TodoItem {
-  id: string;
-  text: string;
-  completed: boolean;
-  duration: number; // in minutes
-  scheduledTime?: string; // optional time slot like "9:00 AM"
-}
-
-const HABITS = { short: "Short bursts", long: "Long stretches", mixed: "It varies" };
-const CHALLENGES = { start: "Getting started", interruptions: "Keeping my train of thought", switch: "Switching tasks" };
-const PREFERENCES = { structure: "A clear stopping point", flexibility: "Room to keep going", ease: "Less pressure" };
-const TASK_TYPES = { deep: "Writing or problem-solving", practice: "Revision or practice", light: "Light reading or admin", other: "Something else" };
-const ENERGY_LEVELS = { low: "Low", steady: "Steady", high: "High" };
-const INTENTIONS = { start: "Get started gently", finish: "Finish a specific piece", explore: "Explore without a hard stop" };
-
-type StudyProfile = {
-  habit: keyof typeof HABITS | "";
-  challenge: keyof typeof CHALLENGES | "";
-  preference: keyof typeof PREFERENCES | "";
-};
-type CheckIn = {
-  task: keyof typeof TASK_TYPES;
-  minutes: number;
-  energy: keyof typeof ENERGY_LEVELS;
-  intention: keyof typeof INTENTIONS;
-};
-type Suggestion = { mode: FocusMode; reason: string };
-type SessionPlan = { mode: FocusMode; minutes: number; rest: number; intention?: CheckIn["intention"] };
-const DEFAULT_CHECK_IN: CheckIn = { task: "other", minutes: 30, energy: "steady", intention: "finish" };
 const MODE_DETAILS = {
   timer: { label: "Timer", icon: Clock, description: "A Pomodoro-style countdown with an optional break." },
   flow: { label: "Flow", icon: Brain, description: "Count up and stop at a natural pause." },
@@ -365,42 +49,6 @@ const primaryButton = `inline-flex min-h-11 items-center justify-center gap-2 ro
 const secondaryButton = `inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-border bg-secondary/40 px-4 py-2.5 text-sm font-medium text-foreground hover:bg-secondary ${focusRing}`;
 const fieldClass = `block min-h-11 w-full min-w-0 rounded-xl border border-border bg-card px-3 py-2 text-sm text-foreground ${focusRing}`;
 const panelClass = "rounded-3xl border border-border/70 bg-card p-5 sm:p-7";
-
-function suggestMode(profile: StudyProfile, input?: CheckIn): Suggestion {
-  if (input) {
-    if (input.intention === "finish" && input.minutes <= 20)
-      return { mode: "timer", reason: `You have ${input.minutes} minutes and a specific piece to finish. A countdown gives that work a clear boundary.` };
-    if (input.energy === "low" || input.intention === "start")
-      return { mode: "chill", reason: input.energy === "low" ? "You marked your energy as low. An open-ended session gives you room to do what feels manageable." : "You want to get started gently. Chill lets you take a first step without a countdown." };
-    if (input.task === "deep" && input.intention === "explore")
-      return { mode: "flow", reason: "You’re exploring a deeper task. A count-up leaves room to follow a thought without a hard stop." };
-    if (input.task === "deep" && input.energy === "high" && input.minutes >= 30 && !profile.preference)
-      return { mode: "flow", reason: "You marked your energy as high and set aside time for deeper work. Flow leaves room to finish a thought without a countdown." };
-    if (input.task === "light" && input.intention === "explore")
-      return { mode: "chill", reason: "You chose light work without a hard stop. Chill keeps the space simple while you get into it." };
-    if (input.task === "practice" && input.intention === "finish")
-      return { mode: "timer", reason: "You’re revising or practicing with a clear goal. A timed block helps you set a boundary for this round." };
-  }
-  if (profile.preference === "structure")
-    return { mode: "timer", reason: "You prefer a clear stopping point. Timer gives you a defined focus block and lets you decide whether to rest afterward." };
-  if (profile.preference === "ease" || (profile.challenge === "start" && !profile.preference))
-    return { mode: "chill", reason: "You indicated that a lower-pressure start could help. Chill gives you a place to begin without a deadline." };
-  if (profile.preference === "flexibility" || profile.challenge === "interruptions" || profile.habit === "long")
-    return { mode: "flow", reason: "You indicated that uninterrupted time may suit you. Flow counts up so you can stop when it feels right." };
-  if (profile.habit === "short" || profile.challenge === "switch")
-    return { mode: "timer", reason: "Based on your study habits or switching challenges, a defined stopping point may make it easier to move on." };
-  return { mode: "flow", reason: "There’s no strong signal for a countdown or a lighter setup, so Flow is a flexible starting point." };
-}
-
-function makePlan(mode: FocusMode, input: CheckIn, style: TransitionStyle, customSeconds: number): SessionPlan {
-  const rest = style === "none" ? 0 : Math.min(
-    (input.minutes - 1) * 60,
-    style === "quick" ? (input.minutes <= 30 ? 30 : 60)
-      : style === "long" ? (input.minutes <= 30 ? 120 : input.minutes <= 60 ? 180 : 300)
-      : style === "custom" ? customSeconds : input.minutes >= 30 ? 300 : 180,
-  );
-  return { mode, minutes: mode === "timer" ? input.minutes - Math.ceil(rest / 60) : input.minutes, rest: mode === "timer" ? rest : 0, intention: input.intention };
-}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="block space-y-1.5 text-sm font-medium"><span>{label}</span>{children}</label>;
@@ -430,73 +78,185 @@ function StudyProfileFields({ profile, onChange }: { profile: StudyProfile; onCh
 }
 
 export default function App() {
-  const [onboardingComplete, setOnboardingComplete] = useState(false);
+  const { data, update, storageMessage } = useHavenData();
+  const { preferences, tasks: todoItems } = data;
+  const {
+    onboardingComplete, profile, reminderTone, transitionStyle, customTransitionTime,
+    isDark, atmosphere, interruptions, remindersEnabled, condition,
+  } = preferences;
+  const setPreference = <Key extends keyof Preferences>(key: Key, value: Preferences[Key]) => {
+    void update((saved) => ({ ...saved, preferences: { ...saved.preferences, [key]: value } }));
+  };
+
   const [currentScreen, setCurrentScreen] = useState<OnboardingScreen>(1);
-  const [profile, setProfile] = useState<StudyProfile>({ habit: "", challenge: "", preference: "" });
   const [onboardingSuggestion, setOnboardingSuggestion] = useState(false);
-  const [reminderTone, setReminderTone] = useState<ReminderTone>(null);
-  const [transitionStyle, setTransitionStyle] = useState<TransitionStyle>(null);
-  const [customTransitionTime, setCustomTransitionTime] = useState<number>(60);
-  const [todoItems, setTodoItems] = useState<TodoItem[]>([]);
   const [newTodoText, setNewTodoText] = useState("");
-  const [newTodoDuration, setNewTodoDuration] = useState<number>(30);
-
-  // Transition modal state
-  const [showTransitionModal, setShowTransitionModal] = useState(false);
-  const [completedTaskName, setCompletedTaskName] = useState("");
-  const [nextTaskName, setNextTaskName] = useState("");
-  const [transitionCountdown, setTransitionCountdown] = useState(0);
+  const [newTodoDuration, setNewTodoDuration] = useState(30);
+  const [transition, setTransition] = useState<{
+    id: string; completed: string; next: string; seconds: number; endsAt: number; condition: StudyCondition;
+  } | null>(null);
+  const transitionRef = useRef(transition);
   const transitionDialog = useRef<HTMLDialogElement>(null);
-
-  // Main app state
   const [currentView, setCurrentView] = useState<ProductivityMode>("setup");
-  const [isDark, setIsDark] = useState(true);
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [atmosphere, setAtmosphere] = useState<AtmosphereType>("rain");
-
-  // Timer state
-  const [isRunning, setIsRunning] = useState(false);
-  const [timeRemaining, setTimeRemaining] = useState(25 * 60);
-  const [workDuration, setWorkDuration] = useState(25);
-  const [breakDuration, setBreakDuration] = useState(300);
-  const [isBreak, setIsBreak] = useState(false);
-
-  // Flow mode state
-  const [flowTime, setFlowTime] = useState(0);
-  const [showFlowNudge, setShowFlowNudge] = useState(false);
-  const [flowNudgeMessage, setFlowNudgeMessage] = useState("");
-  const [currentTask, setCurrentTask] = useState<Task | null>(null);
-
-  // Setup state
+  const [clock, setClock] = useState<SessionClock | null>(null);
+  const clockRef = useRef(clock);
+  const [now, setNow] = useState(Date.now);
+  const [idleMinutes, setIdleMinutes] = useState(25);
+  const [notice, setNotice] = useState("");
+  const [restartSession, setRestartSession] = useState<StudySession | null>(null);
   const [taskName, setTaskName] = useState("");
   const [checkIn, setCheckIn] = useState<CheckIn>(DEFAULT_CHECK_IN);
-  const [setupStep, setSetupStep] = useState<"check-in" | "review" | "manual">("check-in");
-  const [plan, setPlan] = useState<SessionPlan | null>(null);
-  const [activePlan, setActivePlan] = useState<SessionPlan | null>(null);
-  const [scheduledTask, setScheduledTask] = useState<TodoItem | null>(null);
+  const [setupStep, setSetupStep] = useState<"check-in" | "review" | "manual">(condition === "manual" ? "manual" : "check-in");
+  const [plan, setPlan] = useState<SessionPlan | null>(() => condition === "manual" ? { mode: "timer", minutes: DEFAULT_CHECK_IN.minutes, rest: 0 } : null);
+  const [suggestion, setSuggestion] = useState<Recommendation | null>(null);
+  const [recommendedAt, setRecommendedAt] = useState<number | null>(null);
+  const [scheduledTask, setScheduledTask] = useState<ScheduledTask | null>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const requestedHeadingFocus = useRef(false);
 
-  // Journal state
-  const [currentMood, setCurrentMood] = useState<MoodType>("calm");
-  const [isCustomMood, setIsCustomMood] = useState(false);
-  const [customMoodText, setCustomMoodText] = useState("");
+  const active = clock?.plan.mode === currentView ? clock : null;
+  const activePlan = active?.plan;
+  const isRunning = !!active && active.runningSince !== null;
+  const isBreak = active?.phase === "break" || active?.phase === "break-ready";
+  const workDuration = activePlan?.minutes ?? idleMinutes;
+  const breakDuration = active ? Math.ceil(active.breakTargetMs / 1_000) : 0;
+  const timeRemaining = active ? remainingSeconds(active, now) : idleMinutes * 60;
+  const elapsedSeconds = active ? Math.floor(elapsed(active, now).focusMs / 1_000) : 0;
+  const transitionCountdown = transition ? Math.ceil(Math.max(0, transition.endsAt - now) / 1_000) : 0;
+  const showNudge = !!active && remindersEnabled && active.events.some(({ kind }) => kind === "nudge_offered") && !active.events.some(({ kind }) => kind === "nudge_dismissed");
+  const lastResetEvent = active?.events.slice().reverse().find(({ kind }) => kind === "reset_suggestion_requested" || kind === "reset_suggestion_dismissed");
+  const showResetSuggestion = lastResetEvent?.kind === "reset_suggestion_requested";
 
-  // Chill mode state
-  const [currentTrackIndex, setCurrentTrackIndex] = useState(0);
-  const [chillElapsed, setChillElapsed] = useState(0);
-  const [remindersEnabled, setRemindersEnabled] = useState(true);
-  const [showChillReminder, setShowChillReminder] = useState(false);
-  const [chillReminderMsg, setChillReminderMsg] = useState("");
-  const [chillTasks, setChillTasks] = useState<ChillTask[]>([
-    { id: "c1", label: "Read for 20 mins", done: false },
-    { id: "c2", label: "Write in journal", done: false },
-    { id: "c3", label: "Tidy my workspace", done: false },
-  ]);
-  const [newChillTask, setNewChillTask] = useState("");
-  const [showVideoMode, setShowVideoMode] = useState(false);
+  function saveClock(next: SessionClock | null) {
+    const breakCompleted = next?.events.some(({ kind }) => kind === "break_completed");
+    const offerRestart = next?.phase === "done" && !!next.recommendation && breakCompleted && remindersEnabled && interruptions !== "low";
+    const finished = next && completedSession(offerRestart ? recordEvent(next, "restart_offered", Date.now()) : next);
+    if (finished) {
+      void update((saved) => addSession(saved, finished));
+      setNotice(finished.outcome === "reset" ? "Session reset. Time so far was saved." : "Session saved to History.");
+      setRestartSession(offerRestart ? finished : null);
+    }
+    clockRef.current = finished ? null : next;
+    setClock(clockRef.current);
+  }
+
+  function changeClock(change: (current: SessionClock, timestamp: number) => SessionClock) {
+    const current = clockRef.current;
+    if (!current) return;
+    const timestamp = Date.now();
+    const next = change(current, timestamp);
+    if (next !== current) saveClock(next);
+    setNow(timestamp);
+  }
+
+  const pauseSession = () => changeClock((current, timestamp) => pauseClock(current, timestamp));
+
+  function navigate(view: ProductivityMode) {
+    pauseSession();
+    requestedHeadingFocus.current = true;
+    setCurrentView(view);
+    setNotice("");
+  }
+
+  function openCheckIn(item?: ScheduledTask, nextCondition = condition) {
+    navigate("setup");
+    setScheduledTask(item ?? null);
+    setTaskName(item?.text ?? "");
+    const input = { ...DEFAULT_CHECK_IN, minutes: item?.duration ?? DEFAULT_CHECK_IN.minutes };
+    setCheckIn(input);
+    setSetupStep(nextCondition === "manual" ? "manual" : "check-in");
+    setPlan(nextCondition === "manual" ? { mode: "timer", minutes: input.minutes, rest: 0 } : null);
+    setSuggestion(null);
+    setRecommendedAt(null);
+    if (currentView === "setup" && setupStep === (nextCondition === "manual" ? "manual" : "check-in")) {
+      stepHeading.current?.focus();
+      requestedHeadingFocus.current = false;
+    }
+  }
+
+  function openPlan(step: "review" | "manual") {
+    requestedHeadingFocus.current = true;
+    const result = step === "review" ? recommend(profile, checkIn, transitionStyle, customTransitionTime) : null;
+    setSuggestion(result);
+    setRecommendedAt(result ? Date.now() : null);
+    setPlan(result?.plan ?? { mode: "timer", minutes: validMinutes(checkIn.minutes), rest: 0 });
+    setSetupStep(step);
+  }
+
+  function startNewSession(context: Omit<SessionContext, "id">, events: SessionEvent[] = []) {
+    const timestamp = Date.now();
+    const previous = clockRef.current;
+    if (previous) saveClock(endClock(previous, timestamp, "ended"));
+    setNotice("");
+    setRestartSession(null);
+    setNow(timestamp);
+    saveClock(startClock({ ...context, id: crypto.randomUUID() }, timestamp, events));
+    requestedHeadingFocus.current = true;
+    setCurrentView(context.plan.mode);
+  }
+
+  function launchPlan(nextPlan: SessionPlan) {
+    const recommendation = setupStep === "review" ? suggestion ?? undefined : undefined;
+    const timestamp = Date.now();
+    const events: SessionEvent[] = [];
+    if (recommendation) {
+      const changed = nextPlan.mode !== recommendation.mode || nextPlan.minutes !== recommendation.plan.minutes || nextPlan.rest !== recommendation.plan.rest;
+      events.push({ kind: "recommendation_shown", at: recommendedAt ?? timestamp, mode: recommendation.mode });
+      events.push({ kind: changed ? "recommendation_overridden" : "recommendation_accepted", at: timestamp, mode: nextPlan.mode });
+      if (nextPlan.mode !== recommendation.mode) events.push({ kind: "mode_changed", at: timestamp, mode: nextPlan.mode });
+    }
+    startNewSession({
+      plan: nextPlan, condition,
+      taskId: scheduledTask?.id, taskName: taskName.trim() || undefined,
+      checkIn: recommendation ? checkIn : undefined, recommendation,
+    }, events);
+  }
+
+  function startSession(mode: FocusMode) {
+    if (clockRef.current?.plan.mode === mode) {
+      changeClock(resumeClock);
+      return;
+    }
+    startNewSession({
+      plan: { mode, minutes: mode === "timer" ? idleMinutes : 20, rest: mode === "timer" ? transitionSeconds(transitionStyle, idleMinutes, customTransitionTime, 300) : 0 },
+      condition,
+    });
+  }
+
+  function adjustTime(deltaMinutes: number) {
+    if (active) changeClock((current, timestamp) => adjustClock(current, deltaMinutes * 60, timestamp));
+    else setIdleMinutes((minutes) => Math.max(1, Math.min(180, minutes + deltaMinutes)));
+  }
+
+  function formatTime(seconds: number) {
+    return `${Math.floor(seconds / 60).toString().padStart(2, "0")}:${(seconds % 60).toString().padStart(2, "0")}`;
+  }
+
+  useEffect(() => {
+    if (clock?.runningSince == null && !transition) return;
+    const tick = () => {
+      const timestamp = Date.now();
+      setNow(timestamp);
+      const current = clockRef.current;
+      if (current?.runningSince != null) {
+        let next = advanceClock(current, timestamp);
+        const allowNudge = !!next.recommendation && remindersEnabled && interruptions !== "low" && next.plan.layout !== "minimal";
+        if (next.phase === "focus" && next.plan.mode !== "timer" && allowNudge
+          && elapsed(next, timestamp).focusMs >= next.focusTargetMs && !next.events.some(({ kind }) => kind === "nudge_offered")) {
+          next = recordEvent(next, "nudge_offered", timestamp);
+        }
+        if (next !== current) saveClock(next);
+      }
+      const offered = transitionRef.current;
+      if (offered && timestamp >= offered.endsAt) endTransition("finished");
+    };
+    const interval = window.setInterval(tick, 250);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [clock?.runningSince, transition, remindersEnabled, interruptions, update]);
 
   useEffect(() => {
     if (isDark) {
@@ -512,400 +272,134 @@ export default function App() {
     requestedHeadingFocus.current = false;
   }, [currentView, setupStep, currentScreen, onboardingSuggestion, onboardingComplete]);
 
-  // Timer logic
-  useEffect(() => {
-    if (!isRunning || currentView !== "timer") return;
-    const timer = setTimeout(() => {
-      if (timeRemaining <= 1) handleTimerComplete();
-      else setTimeRemaining((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [isRunning, currentView, timeRemaining, isBreak, workDuration, breakDuration, currentTask]);
-
-  // Flow mode tracking
-  useEffect(() => {
-    if (isRunning && currentView === "flow") {
-      const interval = setInterval(() => {
-        setFlowTime((prev) => prev + 1);
-        if (remindersEnabled && flowTime + 1 === (activePlan?.mode === "flow" ? activePlan.minutes : 20) * 60) {
-          setFlowNudgeMessage(getReminderPreview());
-          setShowFlowNudge(true);
-        }
-        if (currentTask) {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === currentTask.id ? { ...t, timeSpent: t.timeSpent + 1 } : t
-            )
-          );
-        }
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [isRunning, currentView, flowTime, currentTask, activePlan, remindersEnabled, reminderTone]);
-
-  // Chill keeps time without a deadline.
-  useEffect(() => {
-    if (isRunning && currentView === "chill") {
-      const interval = setInterval(() => {
-        setChillElapsed((prev) => prev + 1);
-      }, 1000);
-      return () => clearInterval(interval);
-    }
-  }, [isRunning, currentView]);
-
-  // Chill mode reminders
-  useEffect(() => {
-    if (currentView === "chill" && isRunning && remindersEnabled && chillElapsed === (activePlan?.mode === "chill" ? activePlan.minutes : 20) * 60) {
-      setChillReminderMsg(getReminderPreview());
-      setShowChillReminder(true);
-    }
-  }, [currentView, remindersEnabled, chillElapsed, activePlan]);
-
-  const triggerTestReminder = () => {
-    const msg = CHILL_REMINDERS[Math.floor(Math.random() * CHILL_REMINDERS.length)];
-    setChillReminderMsg(msg);
-    setShowChillReminder(true);
-    setTimeout(() => setShowChillReminder(false), 7000);
-  };
-
-  const handleTimerComplete = () => {
-    setIsRunning(false);
-    if (!isBreak) {
-      if (currentTask) {
-        const session: Session = {
-          id: Date.now().toString(),
-          taskName: currentTask.name,
-          duration: workDuration * 60,
-          mode: "timer",
-          timestamp: new Date(),
-        };
-        setSessions((prev) => [session, ...prev]);
-      }
-      setIsBreak(breakDuration > 0);
-      setTimeRemaining(breakDuration > 0 ? breakDuration : 0);
-    } else {
-      setIsBreak(false);
-      setTimeRemaining(workDuration * 60);
-    }
-  };
-
-  const startSession = () => {
-    if (currentView === "timer" && !isBreak && timeRemaining === 0) setTimeRemaining(workDuration * 60);
-    if (!activePlan && !currentTask && tasks.length > 0) {
-      const firstTask = tasks[0];
-      setCurrentTask(firstTask);
-      setTasks((prev) =>
-        prev.map((t) => (t.id === firstTask.id ? { ...t, isActive: true } : { ...t, isActive: false }))
-      );
-    }
-    setIsRunning(true);
-  };
-
-  const pauseSession = () => setIsRunning(false);
-
-  const resetSession = () => {
-    setIsRunning(false);
-    if (currentView === "timer") {
-      setTimeRemaining(workDuration * 60);
-      setIsBreak(false);
-    } else {
-      setFlowTime(0);
-      setShowFlowNudge(false);
-    }
-  };
-
-  const adjustTime = (deltaMinutes: number) => {
-    setTimeRemaining((prev) => Math.max(0, prev + deltaMinutes * 60));
-  };
-
-  const updateWorkDuration = (val: number) => {
-    const clamped = Math.max(1, val);
-    setWorkDuration(clamped);
-    if (!isRunning && !isBreak) setTimeRemaining(clamped * 60);
-  };
-
-  const updateBreakDuration = (val: number) => {
-    const clamped = Math.max(1, val);
-    setBreakDuration(clamped);
-    if (!isRunning && isBreak) setTimeRemaining(clamped * 60);
-  };
-
-  const openCheckIn = (item?: TodoItem) => {
-    setIsRunning(false);
-    requestedHeadingFocus.current = true;
-    setScheduledTask(item ?? null);
-    setTaskName(item?.text ?? "");
-    setCheckIn({ ...DEFAULT_CHECK_IN, minutes: item?.duration ?? DEFAULT_CHECK_IN.minutes });
-    setSetupStep("check-in");
-    setPlan(null);
-    setCurrentView("setup");
-    if (currentView === "setup" && setupStep === "check-in") {
-      stepHeading.current?.focus();
-      requestedHeadingFocus.current = false;
-    }
-  };
-
-  const openPlan = (step: "review" | "manual") => {
-    requestedHeadingFocus.current = true;
-    const mode = step === "review" ? suggestMode(profile, checkIn).mode : "timer";
-    setPlan(step === "review"
-      ? makePlan(mode, checkIn, transitionStyle, customTransitionTime)
-      : { mode, minutes: Math.max(1, Math.min(180, checkIn.minutes || 25)), rest: 0 });
-    setSetupStep(step);
-  };
-
-  const launchPlan = (nextPlan: SessionPlan) => {
-    const name = taskName.trim();
-    if (name) {
-      const id = scheduledTask?.id ?? crypto.randomUUID();
-      const task: Task = { id, name, timeSpent: tasks.find((item) => item.id === id)?.timeSpent ?? 0, isActive: true, color: "bg-chart-1" };
-      setTasks((prev) => [task, ...prev.filter((item) => item.id !== id).map((item) => ({ ...item, isActive: false }))]);
-      setCurrentTask(task);
-    } else {
-      setCurrentTask(null);
-    }
-    requestedHeadingFocus.current = true;
-    setActivePlan(nextPlan);
-    setWorkDuration(nextPlan.minutes);
-    setBreakDuration(nextPlan.rest);
-    setTimeRemaining(nextPlan.minutes * 60);
-    setIsBreak(false);
-    setFlowTime(0);
-    setShowFlowNudge(false);
-    setChillElapsed(0);
-    setShowChillReminder(false);
-    setIsRunning(true);
-    setCurrentView(nextPlan.mode);
-  };
-
-  const formatTime = (seconds: number): string => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, "0")}:${secs.toString().padStart(2, "0")}`;
-  };
-
-  const formatDuration = (seconds: number): string => {
-    const hours = Math.floor(seconds / 3600);
-    const mins = Math.floor((seconds % 3600) / 60);
-    if (hours > 0) return `${hours}h ${mins}m`;
-    return `${mins}m`;
-  };
-
-  const getTotalTimeToday = (): number =>
-    tasks.reduce((total, task) => total + task.timeSpent, 0);
-
-  const prevTrack = () =>
-    setCurrentTrackIndex((i) => (i === 0 ? LOFI_TRACKS.length - 1 : i - 1));
-  const nextTrack = () =>
-    setCurrentTrackIndex((i) => (i === LOFI_TRACKS.length - 1 ? 0 : i + 1));
-
-  const toggleChillTask = (id: string) =>
-    setChillTasks((prev) => prev.map((t) => (t.id === id ? { ...t, done: !t.done } : t)));
-
-  const addChillTask = () => {
-    if (!newChillTask.trim()) return;
-    setChillTasks((prev) => [
-      ...prev,
-      { id: Date.now().toString(), label: newChillTask.trim(), done: false },
-    ]);
-    setNewChillTask("");
-  };
-
-  const removeChillTask = (id: string) =>
-    setChillTasks((prev) => prev.filter((t) => t.id !== id));
-
-  const currentTrack = LOFI_TRACKS[currentTrackIndex];
-  const trackElapsedPercent = Math.min((chillElapsed / 60) * 5, 100);
-
   const NAV_TABS = [
-    { id: "setup", label: "Check-in", icon: Sparkles },
+    { id: "setup", label: condition === "manual" ? "New session" : "Check-in", icon: Sparkles },
     { id: "schedule", label: "Schedule", icon: Calendar },
     { id: "chill", label: "Chill Mode", icon: Headphones },
     { id: "flow", label: "Flow Mode", icon: Brain },
     { id: "timer", label: "Timer Mode", icon: Clock },
+    { id: "history", label: "History", icon: History },
   ] as const;
 
-  const nextScreen = () => {
+  useEffect(() => {
+    if (transition) transitionDialog.current?.showModal();
+    else transitionDialog.current?.close();
+  }, [transition]);
+
+  function nextScreen() {
     if (currentScreen < 5) {
       requestedHeadingFocus.current = true;
-      setCurrentScreen((prev) => (prev + 1) as OnboardingScreen);
+      setCurrentScreen((previous) => (previous + 1) as OnboardingScreen);
     }
-  };
+  }
 
-  const getTransitionDuration = (taskDuration: number): number => {
-    if (transitionStyle === "none") return 0;
-    if (transitionStyle === "custom") return customTransitionTime;
+  function getTransitionDuration(duration: number) {
+    return transitionSeconds(transitionStyle, duration, customTransitionTime);
+  }
 
-    // Quick transitions: 30 sec for short tasks, 60 sec for longer
-    if (transitionStyle === "quick") {
-      return taskDuration <= 30 ? 30 : 60;
+  function endTransition(outcome: "finished" | "skipped") {
+    const offered = transitionRef.current;
+    if (!offered) return;
+    transitionRef.current = null;
+    setTransition(null);
+    void update((saved) => ({
+      ...saved,
+      transitions: [...saved.transitions, {
+        id: offered.id, offeredSeconds: offered.seconds,
+        elapsedSeconds: Math.max(0, Math.min(offered.seconds, Math.floor((Date.now() - offered.endsAt) / 1_000 + offered.seconds))),
+        outcome, condition: offered.condition,
+      }],
+    }));
+  }
+
+  async function handleTaskComplete(taskId: string) {
+    const index = todoItems.findIndex(({ id }) => id === taskId);
+    const task = todoItems[index];
+    if (!task) return;
+    const saved = await update((previous) => ({
+      ...previous,
+      tasks: previous.tasks.map((item) => item.id === taskId ? { ...item, completed: !task.completed } : item),
+    }));
+    const savedIndex = saved.tasks.findIndex(({ id }) => id === taskId);
+    const next = saved.tasks.slice(savedIndex + 1).find((item) => !item.completed);
+    if (savedIndex >= 0 && !task.completed && next && transitionStyle && transitionStyle !== "none" && !transitionRef.current) {
+      const seconds = getTransitionDuration(task.duration);
+      const timestamp = Date.now();
+      const offer = { id: crypto.randomUUID(), completed: task.text, next: next.text, seconds, endsAt: timestamp + seconds * 1_000, condition };
+      pauseSession();
+      setNow(timestamp);
+      transitionRef.current = offer;
+      setTransition(offer);
     }
+  }
 
-    // Long transitions: scale with task duration
-    if (transitionStyle === "long") {
-      if (taskDuration <= 30) return 120; // 2 minutes
-      if (taskDuration <= 60) return 180; // 3 minutes
-      return 300; // 5 minutes for 60+ min tasks
-    }
-
-    return 60;
-  };
-
-  const handleTaskComplete = (taskId: string) => {
-    // Mark task as complete
-    toggleTodoItem(taskId);
-
-    // Find next task
-    const currentIndex = todoItems.findIndex(t => t.id === taskId);
-    const completedTask = todoItems[currentIndex];
-    const nextTask = todoItems.slice(currentIndex + 1).find((item) => !item.completed);
-
-    if (completedTask && !completedTask.completed && nextTask && transitionStyle && transitionStyle !== "none") {
-      setCompletedTaskName(completedTask.text);
-      setNextTaskName(nextTask.text);
-
-      // Calculate transition duration based on task length
-      const duration = getTransitionDuration(completedTask.duration);
-      setTransitionCountdown(duration);
-      setShowTransitionModal(true);
-    }
-  };
-
-  const skipTransition = () => {
-    setShowTransitionModal(false);
-    setTransitionCountdown(0);
-  };
-
-  // Countdown timer for transitions
-  useEffect(() => {
-    if (showTransitionModal) transitionDialog.current?.showModal();
-    else transitionDialog.current?.close();
-  }, [showTransitionModal]);
-
-  useEffect(() => {
-    if (transitionCountdown > 0 && showTransitionModal) {
-      const timer = setTimeout(() => {
-        setTransitionCountdown(prev => prev - 1);
-      }, 1000);
-      return () => clearTimeout(timer);
-    } else if (transitionCountdown === 0 && showTransitionModal) {
-      const timer = setTimeout(() => {
-        setShowTransitionModal(false);
-      }, 1000);
-      return () => clearTimeout(timer);
-    }
-  }, [transitionCountdown, showTransitionModal]);
-
-  const addTodoItem = () => {
-    if (!newTodoText.trim()) return;
-    setTodoItems((prev) => [
-      ...prev,
-      {
-        id: Date.now().toString(),
-        text: newTodoText.trim(),
-        completed: false,
-        duration: newTodoDuration
-      },
-    ]);
+  function addTodoItem() {
+    const text = newTodoText.trim();
+    if (!text) return;
+    const task = { id: crypto.randomUUID(), text, completed: false, duration: newTodoDuration };
+    void update((saved) => ({ ...saved, tasks: [...saved.tasks, task] }));
     setNewTodoText("");
     setNewTodoDuration(30);
-  };
+  }
 
-  const updateTodoDuration = (id: string, duration: number) => {
-    setTodoItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, duration } : item
-      )
-    );
-  };
+  function updateTodoDuration(id: string, duration: number) {
+    void update((saved) => ({
+      ...saved, tasks: saved.tasks.map((task) => task.id === id ? { ...task, duration } : task),
+    }));
+  }
 
-  const toggleTodoItem = (id: string) => {
-    setTodoItems((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, completed: !item.completed } : item
-      )
-    );
-  };
+  function removeTodoItem(id: string) {
+    void update((saved) => ({ ...saved, tasks: saved.tasks.filter((task) => task.id !== id) }));
+  }
 
-  const removeTodoItem = (id: string) => {
-    setTodoItems((prev) => prev.filter((item) => item.id !== id));
-  };
-
-  const completeOnboarding = () => {
-    // Convert todo items to tasks
-    const newTasks: Task[] = todoItems
-      .filter((item) => !item.completed)
-      .map((item, index) => ({
-        id: item.id,
-        name: item.text,
-        timeSpent: 0,
-        isActive: index === 0,
-        color: `bg-chart-${(index % 5) + 1}` as Task["color"],
-      }));
-
-    setTasks(newTasks);
-    if (newTasks.length > 0) {
-      setCurrentTask(newTasks[0]);
-    }
-
-    requestedHeadingFocus.current = true;
-    if (todoItems.length > 0) setCurrentView("schedule");
+  function completeOnboarding() {
+    if (todoItems.length > 0) navigate("schedule");
     else openCheckIn();
-
-    setOnboardingComplete(true);
-  };
+    setPreference("onboardingComplete", true);
+  }
 
   const getTotalScheduledTime = (): number => {
     return todoItems.reduce((total, item) => total + (item.completed ? 0 : item.duration), 0);
   };
 
-  const getCompletedScheduledTime = (): number => {
-    return todoItems.reduce((total, item) => total + (item.completed ? item.duration : 0), 0);
-  };
+  const reminderPreview = modeNudge("flow", reminderTone);
+  const finishButtons = active && (
+    <>
+      <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, current.plan.mode === "timer" && current.phase === "focus" ? "ended" : "completed"))}>
+        <Square className="size-4" aria-hidden="true" /> Finish session
+      </button>
+      {!isBreak && !showResetSuggestion && <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => recordEvent(pauseClock(current, timestamp), "reset_suggestion_requested", timestamp))}>
+        <Leaf className="size-4" aria-hidden="true" /> I need a reset
+      </button>}
+    </>
+  );
+  const supportPanel = active && (showNudge || showResetSuggestion) && (
+    <section className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4">
+      <p className="text-sm" role="status">{showResetSuggestion ? "Let your attention settle. Pick one small step to return to when you’re ready." : modeNudge(active.plan.mode, reminderTone)}</p>
+      <button className={secondaryButton} onClick={() => changeClock((current, timestamp) => recordEvent(current, showResetSuggestion ? "reset_suggestion_dismissed" : "nudge_dismissed", timestamp))}>Dismiss</button>
+    </section>
+  );
 
-  const getReminderPreview = (): string => {
-    switch (reminderTone) {
-      case "gentle":
-        return "You've been focused for a while. Want to stretch or keep going?";
-      case "direct":
-        return "Your planned time is up. Pause if you’d like, or keep going.";
-      case "motivational":
-        return "You made time to focus. Take a moment to see what you need next.";
-      case "minimal":
-        return "Pause or keep going.";
-      case "cozy":
-        return "A sip of tea or a little stretch? Only if it feels right.";
-      default:
-        return "You've been focused for a while. Want to stretch or keep going?";
-    }
-  };
-
-  const suggestion = suggestMode(profile, checkIn);
   const reminderSettings = (
     <div className="space-y-3">
       <label className="flex min-h-11 items-center gap-3 text-sm">
-        <input type="checkbox" className={`size-5 accent-primary ${focusRing}`} checked={remindersEnabled} onChange={(event) => {
-          setRemindersEnabled(event.target.checked);
-          if (!event.target.checked) {
-            setShowFlowNudge(false);
-            setShowChillReminder(false);
-          }
-        }} />
+        <input type="checkbox" className={`size-5 accent-primary ${focusRing}`} checked={remindersEnabled} onChange={(event) => setPreference("remindersEnabled", event.target.checked)} />
         Offer optional in-app check-ins
       </label>
       {remindersEnabled && <>
-        <ChoiceField label="Reminder tone" options={{ gentle: "Gentle", direct: "Direct", motivational: "Encouraging", minimal: "Minimal", cozy: "Cozy" }} value={reminderTone ?? "gentle"} onChange={(tone) => setReminderTone(tone || null)} />
-        <p className="rounded-xl bg-secondary/40 p-3 text-sm text-muted-foreground">{getReminderPreview()}</p>
+        <ChoiceField label="Reminder tone" options={{ gentle: "Gentle", direct: "Direct", motivational: "Encouraging", minimal: "Minimal", cozy: "Cozy" }} value={reminderTone ?? "gentle"} onChange={(tone) => setPreference("reminderTone", tone || null)} />
+        <ChoiceField label="Interruptions" options={{ normal: "Offer a check-in at the time I set", low: "Keep sessions quiet" }} value={interruptions} onChange={(next) => next && setPreference("interruptions", next)} />
+        <p className="rounded-xl bg-secondary/40 p-3 text-sm text-muted-foreground">{reminderPreview}</p>
       </>}
     </div>
   );
 
   const transitionSettings = (
     <div className="space-y-3">
-      <ChoiceField label="Break preference" options={{ quick: "Quick · 30–60 seconds", long: "Long · 2–5 minutes", none: "No break", custom: "Custom length" }} value={transitionStyle ?? ""} onChange={(style) => setTransitionStyle(style || null)} optional />
+      <ChoiceField label="Break preference" options={{ quick: "Quick · 30–60 seconds", long: "Long · 2–5 minutes", none: "No break", custom: "Custom length" }} value={transitionStyle ?? ""} onChange={(style) => setPreference("transitionStyle", style || null)} optional />
       {transitionStyle === "custom" && (
         <Field label="Custom break (seconds)">
-          <input type="number" min={10} max={600} value={customTransitionTime} onChange={(event) => setCustomTransitionTime(Math.max(10, Math.min(600, Number(event.target.value))))} className={fieldClass} />
+          <input type="number" min={10} max={600} value={customTransitionTime} onChange={(event) => setPreference("customTransitionTime", Math.max(10, Math.min(600, Number(event.target.value))))} className={fieldClass} />
         </Field>
       )}
       <p className="text-sm text-muted-foreground">Quick and long breaks scale with the work block. Breaks are always optional.</p>
@@ -918,32 +412,9 @@ export default function App() {
       <MotionConfig reducedMotion="user">
       <div className="min-h-screen w-full bg-background text-foreground overflow-hidden relative">
         {/* Atmosphere Background */}
-        <div
-          className={`fixed inset-0 bg-gradient-to-br ${ATMOSPHERE_CONFIG[atmosphere].gradient} pointer-events-none transition-all duration-1000`}
-        />
-
-        {/* Floating particles */}
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          {[...Array(20)].map((_, i) => (
-            <motion.div
-              key={i}
-              className="absolute w-1 h-1 bg-foreground/10 rounded-full"
-              initial={{
-                x: Math.random() * window.innerWidth,
-                y: Math.random() * window.innerHeight,
-              }}
-              animate={{
-                y: [null, Math.random() * window.innerHeight],
-                x: [null, Math.random() * window.innerWidth],
-              }}
-              transition={{
-                duration: 20 + Math.random() * 20,
-                repeat: Infinity,
-                ease: "linear",
-              }}
-            />
-          ))}
-        </div>
+        {atmosphere !== "minimal" && activePlan?.layout !== "minimal" && <div
+          className={`fixed inset-0 bg-gradient-to-br ${ATMOSPHERE_GRADIENTS[atmosphere]} pointer-events-none transition-all duration-1000`}
+        />}
 
         {/* Main Container */}
         <div className="relative z-10">
@@ -965,14 +436,14 @@ export default function App() {
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => setIsDark(!isDark)}
+                onClick={() => setPreference("isDark", !isDark)}
                 aria-label={isDark ? "Use light theme" : "Use dark theme"}
                 className={`grid size-11 place-items-center rounded-xl hover:bg-accent/50 ${focusRing}`}
               >
                 {isDark ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
               </button>
               <button
-                onClick={() => { requestedHeadingFocus.current = true; setIsRunning(false); setCurrentView("preferences"); }}
+                onClick={() => navigate("preferences")}
                 aria-label="Study preferences"
                 aria-pressed={currentView === "preferences"}
                 className={`grid size-11 place-items-center rounded-xl hover:bg-accent/50 ${focusRing}`}
@@ -996,12 +467,8 @@ export default function App() {
                   key={view.id}
                   onClick={() => {
                     if (currentView === view.id) return;
-                    setIsRunning(false);
                     if (view.id === "setup") openCheckIn();
-                    else {
-                      requestedHeadingFocus.current = true;
-                      setCurrentView(view.id);
-                    }
+                    else navigate(view.id);
                   }}
                   aria-current={currentView === view.id ? "page" : undefined}
                   className={`flex min-h-11 items-center gap-2 px-3 py-2.5 rounded-xl whitespace-nowrap ${focusRing} ${
@@ -1016,15 +483,40 @@ export default function App() {
               ))}
             </motion.div>
 
-            {/* Content Views - keeping all the original views */}
-            <AnimatePresence mode="popLayout">
+            {storageMessage && <p className="mb-4 rounded-xl border border-border bg-card p-3 text-sm" role="alert">{storageMessage}</p>}
+            {notice && <p className="mb-4 text-sm text-muted-foreground" role="status">{notice}</p>}
+            {clock && !active && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3">
+              <p className="text-sm">{MODE_DETAILS[clock.plan.mode].label} session paused{clock.taskName ? ` · ${clock.taskName}` : ""}</p>
+              <button className={secondaryButton} onClick={() => navigate(clock.plan.mode)}>Return to session</button>
+            </div>}
+            {restartSession && <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3">
+              <p className="text-sm">Ready to begin again? Choose one small step for your next session.</p>
+              <button className={secondaryButton} onClick={() => {
+                const time = Date.now();
+                void update((saved) => ({
+                  ...saved, sessions: saved.sessions.map((session) => session.id === restartSession.id
+                    ? { ...session, events: [...session.events, { at: time, kind: "restart_accepted" }] } : session),
+                }));
+                setRestartSession(null);
+                openCheckIn(todoItems.find((task) => task.id === restartSession.taskId));
+              }}>Plan next session</button>
+              <button className={secondaryButton} onClick={() => {
+                const time = Date.now();
+                void update((saved) => ({
+                  ...saved, sessions: saved.sessions.map((session) => session.id === restartSession.id
+                    ? { ...session, events: [...session.events, { at: time, kind: "restart_dismissed" }] } : session),
+                }));
+                setRestartSession(null);
+              }}>Dismiss</button>
+            </div>}
+            <>
               {currentView === "setup" && (
                 <section key="setup" className={`mx-auto max-w-xl space-y-5 ${panelClass}`}>
                   <div className="space-y-2">
                     <div className="mb-3 inline-flex size-11 items-center justify-center rounded-2xl bg-primary/15 text-primary"><Sparkles className="size-5" aria-hidden="true" /></div>
                     <p className="text-sm font-medium text-primary">{setupStep === "check-in" ? "Before you begin" : setupStep === "review" ? "Your suggested session" : "Manual setup"}</p>
                     <h2 ref={stepHeading} tabIndex={-1} className={`text-3xl font-serif ${focusRing}`}>
-                      {setupStep === "check-in" ? "What fits right now?" : setupStep === "review" ? `Try ${MODE_DETAILS[suggestion.mode].label} Mode` : "Make it yours"}
+                      {setupStep === "check-in" ? "What fits right now?" : setupStep === "review" && suggestion ? `Try ${MODE_DETAILS[suggestion.mode].label} Mode` : "Make it yours"}
                     </h2>
                     <p className="text-sm text-muted-foreground">{setupStep === "check-in" ? "A quick check-in helps Haven suggest a starting point. You can skip it and set up your own session." : setupStep === "review" ? "Based on your check-in and study preferences. This is a suggestion, not a rule." : "Choose the mode and timing yourself. No recommendation needed."}</p>
                   </div>
@@ -1041,6 +533,14 @@ export default function App() {
                         <ChoiceField label="Energy right now" options={ENERGY_LEVELS} value={checkIn.energy} onChange={(energy) => { if (energy) setCheckIn({ ...checkIn, energy }); }} />
                         <ChoiceField label="Study intention" options={INTENTIONS} value={checkIn.intention} onChange={(intention) => { if (intention) setCheckIn({ ...checkIn, intention }); }} />
                       </div>
+                      <details className="rounded-xl border border-border p-3">
+                        <summary className={`cursor-pointer rounded ${focusRing}`}>More context (optional)</summary>
+                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                          <ChoiceField label="Difficulty" options={DIFFICULTIES} value={checkIn.difficulty ?? ""} optional onChange={(value) => setCheckIn({ ...checkIn, difficulty: value || undefined })} />
+                          <ChoiceField label="Motivation" options={MOTIVATIONS} value={checkIn.motivation ?? ""} optional onChange={(value) => setCheckIn({ ...checkIn, motivation: value || undefined })} />
+                          <ChoiceField label="Deadline pressure" options={URGENCIES} value={checkIn.urgency ?? ""} optional onChange={(value) => setCheckIn({ ...checkIn, urgency: value || undefined })} />
+                        </div>
+                      </details>
                       <div className="flex flex-wrap gap-2 pt-1">
                         <button className={primaryButton} type="submit">See my suggestion <ChevronRight className="size-4" aria-hidden="true" /></button>
                         <button className={secondaryButton} type="button" onClick={() => openPlan("manual")}>Skip to manual setup</button>
@@ -1048,12 +548,15 @@ export default function App() {
                     </form>
                   ) : plan && (
                     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); launchPlan(plan); }}>
-                      {setupStep === "review" && (
+                      {setupStep === "review" && suggestion && (
                         <div className="space-y-2 rounded-2xl border border-primary/30 bg-primary/10 p-4">
                           <p className="text-sm font-medium">Why {MODE_DETAILS[suggestion.mode].label}?</p>
                           <p className="text-sm text-muted-foreground">{suggestion.reason}</p>
                         </div>
                       )}
+                      {setupStep === "manual" && <Field label="Task name (optional)">
+                        <input className={fieldClass} maxLength={120} value={taskName} onChange={(event) => setTaskName(event.target.value)} />
+                      </Field>}
                       <ChoiceField label="Focus mode" options={{ timer: "Timer (Pomodoro)", flow: "Flow", chill: "Chill" }} value={plan.mode} onChange={(mode) => {
                         if (mode) setPlan(setupStep === "review" ? makePlan(mode, checkIn, transitionStyle, customTransitionTime) : { ...plan, mode, rest: 0 });
                       }} />
@@ -1072,7 +575,7 @@ export default function App() {
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <button className={primaryButton} type="submit"><Play className="size-4" aria-hidden="true" /> Start {MODE_DETAILS[plan.mode].label}</button>
-                        <button className={secondaryButton} type="button" onClick={() => { requestedHeadingFocus.current = true; setSetupStep("check-in"); }}>Back to check-in</button>
+                        {condition === "adaptive" && <button className={secondaryButton} type="button" onClick={() => { requestedHeadingFocus.current = true; setSetupStep("check-in"); }}>Back to check-in</button>}
                       </div>
                     </form>
                   )}
@@ -1082,13 +585,24 @@ export default function App() {
                 <section key="preferences" className={`mx-auto max-w-xl space-y-6 ${panelClass}`}>
                   <div>
                     <h2 ref={stepHeading} tabIndex={-1} className={`text-3xl font-serif ${focusRing}`}>Study preferences</h2>
-                    <p className="mt-2 text-sm text-muted-foreground">Change or clear these anytime. Choices stay in this open app session.</p>
+                    <p className="mt-2 text-sm text-muted-foreground">Your preferences are saved on this device.</p>
                   </div>
-                  <StudyProfileFields profile={profile} onChange={setProfile} />
+                  <ChoiceField label="Study experience" options={{ adaptive: "Adaptive check-ins", manual: "Manual setup" }} value={condition} onChange={(next) => {
+                    if (!next) return;
+                    setPreference("condition", next);
+                    setSetupStep(next === "manual" ? "manual" : "check-in");
+                    setPlan(next === "manual" ? { mode: "timer", minutes: 25, rest: 0 } : null);
+                  }} />
+                  <StudyProfileFields profile={profile} onChange={(next) => setPreference("profile", next)} />
+                  <ChoiceField label="Ambient background" options={ATMOSPHERES} value={atmosphere} onChange={(next) => next && setPreference("atmosphere", next)} />
                   <div className="space-y-2 border-t border-border pt-4"><h3 className="font-serif text-xl">Reminders</h3>{reminderSettings}</div>
                   <div className="space-y-2 border-t border-border pt-4"><h3 className="font-serif text-xl">Transitions</h3>{transitionSettings}</div>
+                  <CloudSettings data={data} update={update} busySession={!!clock || !!transition} />
                 </section>
               )}
+              {currentView === "history" && <HistoryView
+                key="history" headingRef={stepHeading} data={data} update={update}
+              />}
               {/* SCHEDULE VIEW */}
               {currentView === "schedule" && (
                 <motion.div
@@ -1127,7 +641,7 @@ export default function App() {
                         </div>
                         <div>
                           <div className="text-2xl font-light">{getTotalScheduledTime()} min</div>
-                          <div className="text-xs text-muted-foreground">Total scheduled</div>
+                          <div className="text-xs text-muted-foreground">Remaining scheduled</div>
                         </div>
                       </div>
                     </div>
@@ -1196,7 +710,9 @@ export default function App() {
                                         {item.text}
                                       </div>
                                       <div className="text-sm text-muted-foreground mt-1 flex flex-wrap items-center gap-2">
-                                        <span>{item.duration} minutes</span>
+                                        <select aria-label={`Duration for ${item.text}`} className={`w-auto ${fieldClass}`} value={item.duration} onChange={(event) => updateTodoDuration(item.id, Number(event.target.value))}>
+                                          {[15, 30, 45, 60, 90].map((duration) => <option key={duration} value={duration}>{duration} min</option>)}
+                                        </select>
                                         {!item.completed && nextTask && (
                                           <span className="hidden break-words lg:inline">
                                             → Next: {nextTask.text}
@@ -1330,10 +846,10 @@ export default function App() {
                         <span className="text-sm font-medium">{isBreak ? "Break Time" : "Focus Time"}</span>
                       </div>
                       <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif mb-2 ${focusRing}`}>
-                        {isBreak ? "Take a breath" : currentTask?.name ?? "Timer Mode"}
+                        {isBreak ? "Take a breath" : active?.taskName ?? "Timer Mode"}
                       </h2>
                       <p className="text-muted-foreground">
-                        {isBreak ? "Rest if you’d like, or skip back to focus." : activePlan?.mode === "timer" && activePlan.intention ? `Intention: ${INTENTIONS[activePlan.intention]}` : "A clear window for whatever you’re working on."}
+                        {isBreak ? "Rest if you’d like, or skip back to focus." : activePlan?.layout === "structured" ? "Choose the next piece you want to finish before the deadline." : activePlan?.intention ? `Intention: ${INTENTIONS[activePlan.intention]}` : "A clear window for whatever you’re working on."}
                       </p>
                     </div>
 
@@ -1363,7 +879,7 @@ export default function App() {
                             stroke="currentColor"
                             strokeWidth="8"
                             className={isBreak ? "text-accent" : "text-primary"}
-                            strokeDasharray={`${Math.min(timeRemaining / (isBreak ? Math.max(1, breakDuration) : workDuration * 60), 1) * (2 * Math.PI * 120)} ${2 * Math.PI * 120}`}
+                            strokeDasharray={`${Math.min(timeRemaining / (isBreak ? Math.max(1, breakDuration) : Math.max(1, active ? active.focusTargetMs / 1_000 : workDuration * 60)), 1) * (2 * Math.PI * 120)} ${2 * Math.PI * 120}`}
                             strokeLinecap="round"
                             style={{ transition: "stroke-dasharray 0.5s ease" }}
                           />
@@ -1394,7 +910,7 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-center gap-3 mb-4">
                       {!isRunning ? (
                         <button
-                          onClick={startSession}
+                          onClick={() => startSession("timer")}
                           className="px-8 py-4 rounded-2xl bg-primary text-primary-foreground font-medium shadow-lg hover:shadow-xl transition-all flex items-center gap-2"
                         >
                           <Play className="w-5 h-5" />
@@ -1409,12 +925,14 @@ export default function App() {
                           <span>Pause</span>
                         </button>
                       )}
-                      <button onClick={resetSession} aria-label="Reset timer" className={secondaryButton}>
+                      <button onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, "reset"))} aria-label="Reset timer" className={secondaryButton} disabled={!active}>
                         <RotateCcw className="w-5 h-5" />
                       </button>
-                      {isBreak && <button className={secondaryButton} onClick={resetSession}>Skip break</button>}
+                      {isBreak && <button className={secondaryButton} onClick={() => changeClock(skipBreak)}>Skip break</button>}
+                      {finishButtons}
                     </div>
                   </div>
+                  {supportPanel}
                 </motion.div>
               )}
 
@@ -1433,23 +951,23 @@ export default function App() {
                         <Brain className="w-4 h-4 text-primary" />
                         <span className="text-sm font-medium">Flow Mode</span>
                       </div>
-                      <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif mb-2 ${focusRing}`}>{currentTask?.name ?? "Flow Mode"}</h2>
+                      <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif mb-2 ${focusRing}`}>{active?.taskName ?? "Flow Mode"}</h2>
                       <p className="text-muted-foreground">{activePlan?.mode === "flow" ? `${activePlan.minutes} minutes in mind. Stop when it feels right.` : "Work at your own pace and stop at a natural pause."}</p>
                     </div>
 
                     <div className="text-center mb-12">
-                      <div className="text-5xl sm:text-7xl font-light mb-4 font-mono tracking-tight" role="timer">{formatTime(flowTime)}</div>
+                      <div className="text-5xl sm:text-7xl font-light mb-4 font-mono tracking-tight" role="timer">{formatTime(elapsedSeconds)}</div>
                       <div className="text-sm text-muted-foreground">Time in flow</div>
                     </div>
 
-                    <div className="flex items-center justify-center gap-4 mb-12">
+                    <div className="flex flex-wrap items-center justify-center gap-4 mb-12">
                       {!isRunning ? (
                         <button
-                          onClick={startSession}
+                          onClick={() => startSession("flow")}
                           className="px-8 py-4 rounded-2xl bg-primary text-primary-foreground font-medium shadow-lg hover:shadow-xl transition-all flex items-center gap-2"
                         >
                           <Play className="w-5 h-5" />
-                          <span>Start Flow</span>
+                          <span>{active ? "Resume Flow" : "Start Flow"}</span>
                         </button>
                       ) : (
                         <button
@@ -1460,40 +978,13 @@ export default function App() {
                           <span>Pause</span>
                         </button>
                       )}
-                      <button onClick={resetSession} aria-label="Reset flow" className={secondaryButton}>
+                      <button onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, "reset"))} aria-label="Reset flow" className={secondaryButton} disabled={!active}>
                         <RotateCcw className="w-5 h-5" />
                       </button>
+                      {finishButtons}
                     </div>
                   </div>
-
-                  {showFlowNudge && remindersEnabled && (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card p-3">
-                      <p className="text-sm" role="status">{flowNudgeMessage}</p>
-                      <button onClick={() => setShowFlowNudge(false)} className={secondaryButton}>Dismiss</button>
-                    </div>
-                  )}
-                  {!activePlan && tasks.length > 0 && <div className="mt-6 backdrop-blur-xl bg-card/50 border border-border/50 rounded-2xl p-6">
-                    <h3 className="text-sm font-medium mb-4 flex items-center gap-2">
-                      <Calendar className="w-4 h-4" />
-                      Today's Tasks
-                    </h3>
-                    <div className="space-y-2">
-                      {tasks.map((task) => (
-                        <div
-                          key={task.id}
-                          className={`p-3 rounded-xl flex items-center justify-between transition-all ${
-                            task.isActive ? "bg-primary/20 border border-primary/30" : "bg-secondary/30"
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <div className={`w-3 h-3 rounded-full ${task.color}`} />
-                            <span className="text-sm">{task.name}</span>
-                          </div>
-                          <span className="text-sm text-muted-foreground">{formatDuration(task.timeSpent)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>}
+                  {supportPanel}
                 </motion.div>
               )}
               {currentView === "chill" && (
@@ -1501,29 +992,26 @@ export default function App() {
                   <div className="mx-auto grid size-14 place-items-center rounded-2xl bg-primary/15 text-primary"><Headphones className="size-6" aria-hidden="true" /></div>
                   <div className="space-y-2">
                     <p className="text-sm font-medium text-primary">Chill Mode</p>
-                    <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif ${focusRing}`}>{currentTask?.name ?? "Ease into it"}</h2>
+                    <h2 ref={stepHeading} tabIndex={-1} className={`break-words text-3xl font-serif ${focusRing}`}>{active?.taskName ?? "Ease into it"}</h2>
                     <p className="text-sm text-muted-foreground">{activePlan?.mode === "chill" ? `${activePlan.minutes} minutes in mind, with no countdown or hard stop.` : "A quiet place to begin. Go at a pace that feels right."}</p>
                   </div>
                   <details className="rounded-2xl bg-secondary/40 p-3">
                     <summary className={`cursor-pointer rounded-xl py-3 text-sm ${focusRing}`}>Show elapsed time</summary>
-                    <p className="py-2 font-mono text-3xl" role="timer">{formatTime(chillElapsed)}</p>
+                    <p className="py-2 font-mono text-3xl" role="timer">{formatTime(elapsedSeconds)}</p>
                   </details>
                   <div className="flex flex-wrap justify-center gap-2">
-                    <button className={primaryButton} onClick={() => setIsRunning(!isRunning)}>{isRunning ? <Pause className="size-4" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}{isRunning ? "Pause" : chillElapsed > 0 ? "Resume" : "Start Chill"}</button>
-                    <button className={secondaryButton} onClick={() => { setIsRunning(false); setChillElapsed(0); setShowChillReminder(false); }}>Reset</button>
+                    <button className={primaryButton} onClick={isRunning ? pauseSession : () => startSession("chill")}>{isRunning ? <Pause className="size-4" aria-hidden="true" /> : <Play className="size-4" aria-hidden="true" />}{isRunning ? "Pause" : active ? "Resume" : "Start Chill"}</button>
+                    <button className={secondaryButton} disabled={!active} onClick={() => changeClock((current, timestamp) => endClock(current, timestamp, "reset"))}>Reset</button>
+                    {finishButtons}
                   </div>
-                  {showChillReminder && remindersEnabled && (
-                    <div className="grid justify-items-center gap-2 rounded-2xl border border-border p-3">
-                      <p className="text-sm" role="status">{chillReminderMsg}</p>
-                      <button onClick={() => setShowChillReminder(false)} className={secondaryButton}>Dismiss</button>
-                    </div>
-                  )}
+                  {activePlan?.layout === "gentle" && <p className="text-sm text-muted-foreground">Pick one small step you can do at your own pace.</p>}
+                  {supportPanel}
                 </section>
               )}
-            </AnimatePresence>
+            </>
 
             {/* Transition Modal */}
-            <dialog ref={transitionDialog} aria-labelledby="transition-heading" onCancel={skipTransition}
+            <dialog ref={transitionDialog} aria-labelledby="transition-heading" onCancel={() => endTransition("skipped")}
               className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-md max-h-[calc(100dvh_-_2rem)] overflow-y-auto bg-card text-foreground border border-border rounded-3xl p-5 sm:p-8 shadow-2xl backdrop:bg-background/80">
                     {/* Completion celebration */}
                     <div className="text-center mb-6">
@@ -1537,7 +1025,7 @@ export default function App() {
                       </motion.div>
                       <h3 id="transition-heading" className="text-xl font-serif mb-2">Task complete</h3>
                       <p className="text-sm text-muted-foreground line-through">
-                        {completedTaskName}
+                        {transition?.completed}
                       </p>
                     </div>
 
@@ -1578,7 +1066,7 @@ export default function App() {
                       {/* Next task preview */}
                       <div className="p-4 rounded-2xl bg-secondary/30 border border-border/30">
                         <p className="text-xs text-muted-foreground mb-2">Up next:</p>
-                        <p className="text-sm font-medium text-foreground">{nextTaskName}</p>
+                        <p className="text-sm font-medium text-foreground">{transition?.next}</p>
                       </div>
                     </div>
 
@@ -1611,7 +1099,7 @@ export default function App() {
 
                     {/* Actions */}
                     <button
-                      onClick={skipTransition}
+                      onClick={() => endTransition(transitionCountdown > 0 ? "skipped" : "finished")}
                       className={`w-full ${primaryButton}`}
                     >
                       {transitionCountdown > 0 ? "Skip Break" : "Continue"}
@@ -1640,7 +1128,7 @@ export default function App() {
             }}>Back</button>
           </div>
         )}
-        <AnimatePresence mode="popLayout">
+        <>
           {/* Screen 1: Welcome */}
           {currentScreen === 1 && (
             <motion.div
@@ -1776,7 +1264,7 @@ export default function App() {
                     );
                   })}
                 </ul>
-              ) : <StudyProfileFields profile={profile} onChange={setProfile} />}
+              ) : <StudyProfileFields profile={profile} onChange={(next) => setPreference("profile", next)} />}
               <div className="flex flex-wrap gap-2">
                 <button className={primaryButton} onClick={onboardingSuggestion ? nextScreen : () => {
                   requestedHeadingFocus.current = true;
@@ -1786,7 +1274,7 @@ export default function App() {
                   requestedHeadingFocus.current = true;
                   setOnboardingSuggestion(false);
                 }}>Change answers</button> : <button className={secondaryButton} onClick={() => {
-                  setProfile({ habit: "", challenge: "", preference: "" });
+                  setPreference("profile", { habit: "", challenge: "", preference: "" });
                   requestedHeadingFocus.current = true;
                   setOnboardingSuggestion(true);
                 }}>Skip questions</button>}
@@ -1863,7 +1351,7 @@ export default function App() {
                   <motion.button
                     key={transition.id}
                     whileTap={{ scale: 0.98 }}
-                    onClick={() => setTransitionStyle(transition.id as TransitionStyle)}
+                    onClick={() => setPreference("transitionStyle", transition.id as Preferences["transitionStyle"])}
                     aria-pressed={transitionStyle === transition.id}
                     className={`w-full p-4 rounded-2xl text-left transition-all ${focusRing} ${
                       transitionStyle === transition.id
@@ -1909,7 +1397,7 @@ export default function App() {
                         id="onboarding-custom-break"
                         type="number"
                         value={customTransitionTime}
-                        onChange={(e) => setCustomTransitionTime(Math.max(10, Math.min(600, Number(e.target.value))))}
+                        onChange={(e) => setPreference("customTransitionTime", Math.max(10, Math.min(600, Number(e.target.value))))}
                         min={10}
                         max={600}
                         className={fieldClass}
@@ -1918,7 +1406,7 @@ export default function App() {
                         {[30, 60, 90, 120].map((time) => (
                           <button
                             key={time}
-                            onClick={() => setCustomTransitionTime(time)}
+                            onClick={() => setPreference("customTransitionTime", time)}
                             aria-pressed={customTransitionTime === time}
                             className={`min-h-11 px-3 py-2 rounded-lg text-sm ${focusRing} ${
                               customTransitionTime === time
@@ -2128,7 +1616,7 @@ export default function App() {
               </div>
             </motion.div>
           )}
-        </AnimatePresence>
+        </>
 
         {/* Progress Dots */}
         <div className="flex justify-center gap-2 mt-8" aria-hidden="true">
