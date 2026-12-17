@@ -26,4 +26,4 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-[Tests and optional cloud backup](docs/development.md)
+[Architecture diagrams](docs/development.md#architecture) · [Tests and optional cloud backup](docs/development.md#checks)
