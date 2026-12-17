@@ -15,7 +15,7 @@ Haven is a study timer that helps you take breaks and pick up where you left off
 My role was V2 development. Haven grew out of the UCSC Tech4Good team’s exploratory Pomodoro research in Winter and Spring 2026.
 
 - **From research to design.** Students described timers interrupting their focus and breaks that were hard to come back from. **Keep going** extends the current session by five minutes. An optional next-step note gives students something concrete to return to after a break.
-- **One session from focus through rest.** The TypeScript session engine uses timestamps to track focus and break time and exclude pauses. A checkpoint restores the timer, task, and next-step note when you refresh the same tab. Stable session IDs keep History from recording the same session twice. [Session logic](src/app/session.ts) · [Refresh recovery](src/app/sessionCheckpoint.ts) · [Browser tests](tests/browser/haven.spec.ts)
+- **One session from focus through rest.** The TypeScript session engine uses timestamps to track focus and break time and exclude pauses. A checkpoint restores the timer, task, and next-step note when you refresh the same tab. Stable session IDs keep History from recording the same session twice. [Session logic](src/app/session.ts) · [Refresh recovery](src/app/sessionCheckpoint.ts) · [Browser test for session recovery](tests/browser/haven.spec.ts#L99)
 
 ## Run locally
 

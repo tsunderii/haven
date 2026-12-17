@@ -2,9 +2,9 @@
 
 Haven is an adaptive study companion for the UCSC Tech4Good GenAI Prototyping team. Its research question is how adaptive interfaces can support focus, rest, and task transitions while preserving student autonomy. The local Figma Make export already implements several parts of the brief, so V2 can build on the existing study flows and visual design.
 
-## Current architecture
+## Prototype architecture before V2
 
-| Area | Current implementation |
+| Area | Figma Make prototype |
 | --- | --- |
 | App entry and build | `src/main.tsx` mounts React in strict mode. Vite compiles the TypeScript app and Tailwind styles. The Figma wrapper and `.figma/make/` scripts handle the Make environment. |
 | UI and state | `src/app/App.tsx` is 2,147 lines. It owns onboarding, the study profile, navigation, session setup, all three clocks, the schedule, the transition dialog, and their React state. |
